@@ -93,6 +93,8 @@ Nine tests run in about half a second on a paused clock. Each one is a promise f
 
 The same promises, as something to play with. [`apps/desktop-ui`](apps/desktop-ui) runs a small TypeScript model of the core: a scripted model proposes, the core permits, a virtual desktop changes, and every event lands in a log beside it. Press Stop whenever you like, or queue one to land at a chosen gate and see what the core does with it. The page says on its face that it is a simulation, and its model is tested against the same promises (`npm test`).
 
+[![The interactive page: a proposal waiting for approval, with the loop under the screen and the event log beside it](docs/images/desktop-ui.jpg)](apps/desktop-ui)
+
 ```sh
 cd apps/desktop-ui
 npm install
