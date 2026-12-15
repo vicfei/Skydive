@@ -1,0 +1,27 @@
+[package]
+name = "skydive-core"
+description = "The single-writer core actor, permits, the control gate and the executor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-protocol.workspace = true
+skydive-storage.workspace = true
+skydive-action.workspace = true
+skydive-telemetry.workspace = true
+skydive-desktop.workspace = true
+skydive-media.workspace = true
+tokio.workspace = true
+bytes.workspace = true
+async-trait = "0.1"
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true
+skydive-replay.workspace = true
+
+[lints]
+workspace = true

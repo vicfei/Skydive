@@ -1,0 +1,18 @@
+[package]
+name = "skydive-action"
+description = "Proposal validation, risk classification, action hashing and the action state machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-protocol.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+ciborium.workspace = true
+tokio.workspace = true
+async-trait = "0.1"
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "skydive-protocol"
+description = "IDs, clocks, domain types, events and wire types shared by the Skydive core and its peers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prost.workspace = true
+bytes.workspace = true
+uuid.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+strum.workspace = true
+tokio.workspace = true
+rustix = { version = "0.38", features = ["time"] }
+
+[build-dependencies]
+prost-build.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+ciborium.workspace = true
+

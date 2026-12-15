@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e1e9b2254ff2c690519baf851dc29c143531b58205fe30d2173a9bb544dfc3fe # shrinks to script = [ClickLamp, StorageFails, Resume, Pause(1)]
+cc 3ca9cd40d1252ee7784e9e2729c3a50444960037e4f879a8f84dbd9cefe5a737 # shrinks to script = [StorageStalls(20), ClickLamp, Pause(1), StorageStalls(11)]
+cc b431b61af77d9280520f21fc35d6b85bed7cafdded35e171f02995071f0428cf # shrinks to script = [StorageFails, Pause(22), ClickInferred, ClickSend, ClickLamp, ClickInferred, NewTask, Pause(55), ClickLamp]

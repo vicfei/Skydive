@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+// Media travels on its own socket so that video never blocks a Stop.
+package skydive.media.v1;
+
+enum MediaType {
+  MEDIA_TYPE_UNSPECIFIED = 0;
+  MEDIA_TYPE_AUDIO_BLOCK = 1;
+  MEDIA_TYPE_VIDEO_FRAME = 2;
+  MEDIA_TYPE_MODEL_AUDIO = 3;
+}
+
+enum MediaCodec {
+  MEDIA_CODEC_UNSPECIFIED = 0;
+  MEDIA_CODEC_PCM_S16LE = 1;
+  MEDIA_CODEC_JPEG = 2;
+  MEDIA_CODEC_PNG = 3;
+  MEDIA_CODEC_RGBA = 4;
+}
+
+message MediaFrame {
+  uint32 protocol_version = 1;
+  MediaType media_type = 2;
+  string session_id = 3;
+  uint64 model_epoch = 4;
+  uint64 media_seq = 5;          // orders frames on this connection
+  uint64 frame_id = 6;           // video only: the core-assigned frame_id
+  uint64 captured_mono_ns = 7;
+  MediaCodec codec = 8;
+  bool keyframe = 9;
+  bool gap_after = 10;
+  uint32 sample_rate = 11;       // audio
+  uint32 channels = 12;          // audio
+  uint32 sample_count = 13;      // audio
+  uint32 width = 14;             // video
+  uint32 height = 15;            // video
+  string capture_cause = 16;     // video
+  bytes content_hash = 17;
+  bytes payload = 18;
+}

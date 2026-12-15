@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # the same bar locally and in CI: a warning is a failure
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # protobuf-compiler builds the control and media schemas; libsqlite3-dev is
+      # the event log; the X11 headers are for the desktop backend.
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler libsqlite3-dev libx11-dev libxtst-dev libxi-dev libxcb1-dev pkg-config
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      # The design's definition of done for P0: these fail loudly and by name.
+      - name: The P0 gate tests
+        run: cargo test -p skydive-core --test p0_gates

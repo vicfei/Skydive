@@ -1,0 +1,319 @@
+syntax = "proto3";
+
+// Control messages between the core and its peers (UI, model server, executor).
+// One message type, three roles: what a connection may send is decided by the
+// role it was accepted as (design §12.3), never by the payload.
+package skydive.control.v1;
+
+enum ConnectionRole {
+  CONNECTION_ROLE_UNSPECIFIED = 0;
+  CONNECTION_ROLE_UI = 1;
+  CONNECTION_ROLE_MODEL = 2;
+  CONNECTION_ROLE_EXECUTOR = 3;
+}
+
+enum CoordinateSpace {
+  COORDINATE_SPACE_UNSPECIFIED = 0;
+  COORDINATE_SPACE_FULL_DISPLAY_NORMALIZED = 1;
+  COORDINATE_SPACE_WINDOW_NORMALIZED = 2;
+  COORDINATE_SPACE_ACCESSIBILITY_ELEMENT = 3;
+}
+
+// ---------- what a model may say ----------
+
+message ProposalTarget {
+  CoordinateSpace space = 1;
+  uint32 x = 2;  // 0..=1000 in the normalised space
+  uint32 y = 3;  // 0..=1000
+  string accessibility_ref = 4;
+}
+
+message KeyChord {
+  string key = 1;       // logical key name, e.g. "Enter", "S"
+  repeated string modifiers = 2;  // e.g. "Ctrl", "Shift"
+}
+
+message ClickProposal { ProposalTarget target = 1; string button = 2; }
+message KeyProposal { ProposalTarget target = 1; KeyChord chord = 2; }
+message TypeProposal { string text = 1; string input_mode = 2; }
+message ScrollProposal { ProposalTarget target = 1; int32 delta_x = 2; int32 delta_y = 3; }
+message WaitProposal { uint64 duration_ms = 1; }
+message LabelProposal { string text = 1; ProposalTarget target = 2; }
+message DoneProposal { string summary = 1; }
+
+// Carries no session, task, generation or epoch: the core binds those.
+message ProposedAction {
+  string proposal_id = 1;
+  string planner_id = 2;
+  oneof kind {
+    ClickProposal click = 10;
+    KeyProposal key = 11;
+    TypeProposal type = 12;
+    ScrollProposal scroll = 13;
+    WaitProposal wait = 14;
+    LabelProposal label = 15;
+    DoneProposal done = 16;
+  }
+  // How the model says what the action is based on. At most one is set.
+  optional uint64 frame_ref = 20;         // ModelDeclared: echoes a frame_id
+  optional string non_visual_basis = 21;  // NonVisualCommand
+  // Neither set: AdapterInferred, bound by the gateway (design §5.6).
+  optional string rationale_summary = 22;
+  optional uint64 proposed_expiry_ms = 23;
+  optional string model_risk_hint = 24;
+}
+
+message ModelOutputBatch {
+  repeated ProposedAction proposals = 1;
+}
+
+// ---------- what the UI may say ----------
+
+message StartTask { string text = 1; }
+message CancelTask { string reason = 1; }  // "stop" | "takeover"
+message ResumeTask {}
+
+// ---------- approvals ----------
+
+message ApprovalRequest {
+  string approval_id = 1;
+  string action_id = 2;
+  string risk = 3;
+  string summary = 4;
+  string target = 5;
+  uint64 requested_mono_ns = 6;
+  uint64 expires_mono_ns = 7;
+  string basis = 8;              // "declared" | "inferred" | "non_visual"
+  bool prior_side_effects = 9;
+}
+
+message ApprovalDecision {
+  string approval_id = 1;
+  bool allow = 2;
+}
+
+// ---------- what the core publishes ----------
+
+enum Lifecycle {
+  LIFECYCLE_UNSPECIFIED = 0;
+  LIFECYCLE_STARTING = 1;
+  LIFECYCLE_READY = 2;
+  LIFECYCLE_RUNNING = 3;
+  LIFECYCLE_PAUSED = 4;
+  LIFECYCLE_DEGRADED = 5;
+  LIFECYCLE_STOPPING = 6;
+  LIFECYCLE_STOPPED = 7;
+}
+
+message SessionSummary {
+  string session_id = 1;
+  Lifecycle lifecycle = 2;
+  uint64 generation = 3;
+  uint64 model_epoch = 4;
+  bool replay_complete = 5;
+  string policy_version = 6;
+  string gate = 7;              // "open" | "closed"
+  string degraded_mode = 8;     // "normal" | "degraded_media" | "observe_only" | ...
+}
+
+message TaskSummary {
+  string task_id = 1;
+  string state = 2;
+  string user_intent = 3;
+  uint64 generation = 4;
+  uint32 pending_action_count = 5;
+}
+
+message ActionView {
+  string action_id = 1;
+  string state = 2;
+  string kind = 3;
+  string risk = 4;
+  string basis_source = 5;
+  string summary = 6;
+  uint64 generation = 7;
+  uint64 model_epoch = 8;
+  optional uint64 base_frame_id = 9;
+  uint64 created_mono_ns = 10;
+  optional uint64 dispatched_mono_ns = 11;
+}
+
+message MediaHealth {
+  uint64 latest_frame_id = 1;
+  uint64 frame_age_ms = 2;
+  double capture_fps = 3;
+  double send_fps = 4;
+  uint64 frames_dropped = 5;
+  uint64 keyframes_dropped = 6;
+  uint64 audio_gaps = 7;
+  uint32 audio_queue_depth = 8;
+  uint32 frame_queue_depth = 9;
+}
+
+message ModelHealth {
+  string mode = 1;
+  string adapter = 2;
+  bool connected = 3;
+  uint64 model_epoch = 4;
+  uint64 last_first_output_ms = 5;
+  uint64 last_complete_proposal_ms = 6;
+  uint64 proposals_rejected = 7;
+  uint64 epochs = 8;
+}
+
+message LatencySummary {
+  uint64 samples = 1;
+  double p50_ms = 2;
+  double p95_ms = 3;
+  double p99_ms = 4;
+}
+
+message PerformanceSummary {
+  LatencySummary visual_reaction = 1;   // stimulus to dispatch
+  LatencySummary model_decision = 2;    // frame sent to complete proposal
+  LatencySummary proposal_to_dispatch = 3;
+  LatencySummary audit = 4;             // permit transaction begin to acknowledged
+}
+
+message PrivacyState {
+  bool raw_audio_persisted = 1;
+  bool frames_persisted = 2;
+  bool remote_model = 3;
+}
+
+message StateSnapshot {
+  uint64 snapshot_mono_ns = 1;
+  SessionSummary session = 2;
+  TaskSummary task = 3;
+  MediaHealth media = 4;
+  ModelHealth model = 5;
+  repeated ActionView action_queue = 6;
+  repeated ApprovalView pending_approvals = 7;
+  PerformanceSummary performance = 8;
+  uint32 open_ledger_entries = 9;
+  PrivacyState privacy = 10;
+}
+
+message ApprovalView {
+  string approval_id = 1;
+  string action_id = 2;
+  string risk = 3;
+  string summary = 4;
+  string target = 5;
+  uint64 expires_mono_ns = 6;
+  string basis = 7;
+  bool prior_side_effects = 8;
+}
+
+// Read-only event stream for the timeline and the debug views.
+message EventView {
+  uint64 event_seq = 1;
+  uint64 mono_ns = 2;
+  string actor = 3;
+  string type = 4;
+  string action_id = 5;
+  string detail = 6;
+  string severity = 7;   // "info" | "warning" | "error"
+}
+
+message EventBatch {
+  repeated EventView events = 1;
+}
+
+// Rate-limited preview of what the agent sees. Not part of the control data.
+message PreviewFrame {
+  uint64 frame_id = 1;
+  uint64 captured_mono_ns = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  string codec = 5;   // "jpeg" | "png" | "rgba"
+  bytes data = 6;
+}
+
+message OverlayShape {
+  string kind = 1;   // "box" | "label" | "arrow"
+  uint32 x = 2;
+  uint32 y = 3;
+  uint32 w = 4;
+  uint32 h = 5;
+  string label = 6;
+}
+
+message OverlayCommand {
+  string task_id = 1;
+  uint64 generation = 2;
+  repeated OverlayShape shapes = 3;
+  string status_text = 4;
+}
+
+// ---------- shared ----------
+
+message CapabilityReport {
+  bool streaming_audio_input = 1;
+  bool streaming_video_input = 2;
+  bool simultaneous_audio_video = 3;
+  bool full_duplex_output = 4;
+  bool incremental_action_output = 5;
+  bool barge_in = 6;
+  bool server_side_vad = 7;
+  bool supports_frame_reference = 8;
+  bool supports_tool_schema = 9;
+  bool supports_session_resume = 10;
+  uint32 max_audio_channels = 11;
+  repeated string accepted_video_codecs = 12;
+  optional double max_video_fps = 13;
+  string adapter_name = 14;
+  string model_name = 15;
+}
+
+message Hello {
+  uint32 protocol_version = 1;
+  ConnectionRole role = 2;
+  string client_name = 3;
+  string client_version = 4;
+}
+
+message Heartbeat {
+  uint64 sender_mono_ns = 1;
+}
+
+message ErrorMessage {
+  uint32 code = 1;
+  string message = 2;
+}
+
+// Informational: an action changed state or a permit was refused.
+message ActionDecision {
+  string action_id = 1;
+  string state = 2;
+  string reason = 3;
+}
+
+message ControlEnvelope {
+  uint32 protocol_version = 1;
+  string message_id = 2;
+  string session_id = 3;
+  optional string task_id = 4;
+  optional uint64 generation = 5;
+  // Ignored when arriving from a model connection: the core always uses the
+  // epoch of the connection a message arrived on.
+  optional uint64 model_epoch = 6;
+  uint64 sender_mono_ns = 7;
+  string trace_id = 8;
+
+  oneof body {
+    Hello hello = 20;
+    CapabilityReport capabilities = 21;
+    StartTask start_task = 22;
+    CancelTask cancel_task = 23;
+    ModelOutputBatch model_output = 24;
+    ActionDecision action_decision = 25;
+    StateSnapshot state_snapshot = 26;
+    ApprovalRequest approval_request = 27;
+    ApprovalDecision approval_decision = 28;
+    Heartbeat heartbeat = 29;
+    ErrorMessage error = 30;
+    EventBatch event_batch = 31;
+    ResumeTask resume_task = 32;
+  }
+}

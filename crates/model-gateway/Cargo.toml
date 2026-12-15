@@ -1,0 +1,9 @@
+[package]
+name = "skydive-gateway"
+description = "The model adapter trait, the fake adapter and the role-bound model IPC server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

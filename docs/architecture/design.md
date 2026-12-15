@@ -1,7 +1,7 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.0
+> Version: 0.2.1
 > Date: 2026-12-16
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
@@ -1143,6 +1143,7 @@ The probe sits on the dispatch critical path. On Linux it crosses D-Bus for ever
 | `Proposed` | `Rejected` | Schema, permission, generation, epoch or basis failure. |
 | `Proposed` | `Expired` | The proposal was already past its expiry. |
 | `Proposed` | `Validated` | Normalised and bound to its `ActionContext`. |
+| `Proposed`, `Validated`, `AwaitingApproval` | `Cancelled` | Stop, take-over or a new generation. Nothing had been dispatched. |
 | `Validated` | `AwaitingApproval` | Policy requires an approval. |
 | `Validated` | `Ready` | No approval needed. |
 | `Validated` | `Rejected` | Risk `Unknown` without a policy that allows it, or risk `Prohibited`. |
@@ -1154,8 +1155,11 @@ The probe sits on the dispatch critical path. On Linux it crosses D-Bus for ever
 | `Ready` | `Cancelled` | Stop, take-over or a new generation. |
 | `Ready` | `Superseded` | Replaced by a newer plan. |
 | `Ready` | `Expired` | Expired before a permit was issued. |
+| `Ready` | `Failed` | The pre-dispatch transaction could not be made durable (I8). No permit left the core. |
+| `Ready` | `Rejected` | The basis was inferred, and a fresh frame no longer shows what the action aims at (§7.7). |
 | `Dispatching` | `Dispatched` | L3: the OS calls returned. |
-| `Dispatching` | `Failed` | The OS call failed before any input took effect. |
+| `Dispatching` | `Cancelled` | The executor's final checks refused the permit before any OS call (§7.7). |
+| `Dispatching` | `Failed` | An OS call failed. Whatever earlier sub-operations still hold is put back (§9). |
 | `Dispatching` | `Unknown` | Crash recovery only. |
 | `Dispatched` | `Observing` | An observation was requested. |
 | `Observing` | `Succeeded` | Evidence was recorded (§5.7). |
@@ -1172,6 +1176,9 @@ stateDiagram-v2
     Proposed --> Rejected: schema / permission / generation / epoch / basis
     Proposed --> Expired
     Proposed --> Validated
+    Proposed --> Cancelled: Stop / take-over / new generation
+    Validated --> Cancelled: Stop / take-over / new generation
+    AwaitingApproval --> Cancelled: Stop / take-over / new generation
     Validated --> AwaitingApproval: needs approval
     Validated --> Ready: no approval needed
     Validated --> Rejected: risk Unknown or Prohibited
@@ -1183,6 +1190,9 @@ stateDiagram-v2
     Ready --> Cancelled: Stop / take-over / new generation
     Ready --> Superseded
     Ready --> Expired
+    Ready --> Failed: pre-dispatch record not durable
+    Ready --> Rejected: target no longer there
+    Dispatching --> Cancelled: permit refused before L2
     Dispatching --> Dispatched: L3, OS calls returned
     Dispatching --> Failed: failed before any input took effect
     Dispatching --> Unknown: crash recovery
@@ -3314,6 +3324,18 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.1 (2026-12-16)
+
+v0.2.1 is the first revision made against running code rather than a review. The P0 core is implemented in `crates/`, with the eight gate tests of §18.2 and the property tests of §18.3, and writing it showed where the document said less than the code has to guarantee.
+
+- **§7.6, lifecycle.** The table and the diagram were missing edges the core needs. Stop, take-over and a new generation reach an action in any undispatched state, not only `Ready`. A permit the executor's final checks refuse ends as `Cancelled`, not `Unknown`. An audit record that cannot be made durable fails the action from `Ready` (I8), and the re-verification of an inferred basis rejects from `Ready`.
+- **§7.6, withdrawn permits.** When storage refuses the pre-dispatch transaction, the permit's events stay in the log, followed by the failure. Withdrawing them would leave a hole in the sequence that replay cannot tell from lost events.
+- **§8, parked tasks.** `PausedByUser` and `BlockedBySafety` are parked: nothing but an explicit resume or a new task moves a task out of them. Risk `Unknown` outside a controlled window parks the task and closes the gate until the user has looked.
+- **§5, paused sessions.** Nothing of the screen reaches the model while the session is paused by the user or stopped by the core.
+- **§5, bounded handover.** Frames reach the model through a bounded mailbox: at most a few ordinary frames, newest first, and one keyframe that no ordinary frame displaces. What does not fit is dropped and counted.
+- **§11.5, holes.** Recovery reports holes in the event sequence as gaps with the cause `missing_events`, and a session that starts on a gapped log knows that its log is incomplete.
+- **§11.3, one handover.** A dispatch transaction is handed to storage exactly once, and a session that stops waits for storage to answer everything it was asked.
 
 ### v0.2.0 (2026-12-16)
 

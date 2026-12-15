@@ -1,0 +1,19 @@
+[package]
+name = "skydive-storage"
+description = "SQLite event log, projections and crash recovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-protocol.workspace = true
+skydive-action.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ciborium.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

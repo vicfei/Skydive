@@ -1,0 +1,16 @@
+[package]
+name = "skydive-replay"
+description = "Deterministic replay of the authoritative event log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-protocol.workspace = true
+skydive-desktop.workspace = true
+thiserror.workspace = true
+
+
+
+[lints]
+workspace = true

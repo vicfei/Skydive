@@ -1,0 +1,645 @@
+//! The control loop around the gates: what the user can do to a running session,
+//! and what the core does with what the model says.
+
+mod common;
+
+use common::*;
+use skydive_core::{Core, CoreConfig, CrashPoint, ExecutorConfig};
+use skydive_desktop::DesktopBackend;
+use skydive_protocol::*;
+use std::sync::Arc;
+
+/// An action that has passed L2 runs through a Stop: its releases are owed to the desktop.
+#[tokio::test(start_paused = true)]
+async fn stop_after_the_point_of_no_return_lets_the_action_finish() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    harness.tapped.hold(Hold::Dispatches);
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    harness
+        .until(|snapshot| snapshot.actions[0].dispatch_started_mono_ns.is_some())
+        .await;
+
+    harness.core.stop("stop").await;
+    let stopped = harness
+        .until(|snapshot| snapshot.gate.generation == Generation(1))
+        .await;
+    assert_eq!(
+        stopped.actions[0].state,
+        ActionState::Dispatching,
+        "an action past L2 is not cancelled"
+    );
+    harness.tapped.release();
+    let settled = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    assert_eq!(settled.actions[0].state, ActionState::Succeeded);
+    assert_eq!(
+        harness.dispatches().len(),
+        3,
+        "move, press and release all ran"
+    );
+    assert!(harness.desktop.held().is_empty());
+    assert_eq!(
+        settled.task.as_ref().map(|task| task.state),
+        Some(TaskState::PausedByUser)
+    );
+    assert!(!settled.gate.accepting_actions);
+    assert_eq!(settled.open_ledger_entries, 0);
+
+    // nothing else goes out while paused, even if the model insists
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    harness
+        .until(|snapshot| snapshot.counters.proposals_rejected == 1)
+        .await;
+    assert_eq!(harness.dispatches().len(), 3);
+}
+
+/// A medium-risk action waits for the user, and a refusal is final.
+#[tokio::test(start_paused = true)]
+async fn an_approval_is_asked_for_and_never_assumed() {
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    // no semantic evidence, but the window is a controlled test application: medium risk
+    let mut config = CoreConfig::default();
+    config.risk.allow_unknown_risk_in_sandbox = true;
+    let core = Core::new(clock.clone())
+        .desktop(tapped.clone())
+        .probe(Arc::new(skydive_action::NoProbe))
+        .config(config);
+    let mut harness = Harness::launch(core, tapped, clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind.clone(), frame.meta.frame_id, Some(expected.clone()))
+        .await;
+    let waiting = harness
+        .until(|snapshot| !snapshot.approvals.is_empty())
+        .await;
+    assert_eq!(waiting.actions[0].state, ActionState::AwaitingApproval);
+    assert_eq!(waiting.actions[0].risk, RiskLevel::Medium);
+    assert_eq!(
+        waiting.task.as_ref().map(|task| task.state),
+        Some(TaskState::WaitingForApproval)
+    );
+    assert!(
+        harness.dispatches().is_empty(),
+        "nothing happens while the question is open"
+    );
+
+    // refusing it ends the action for good
+    let approval_id = waiting.approvals[0].approval_id;
+    harness.core.decide(approval_id, false).await;
+    let refused = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    assert_eq!(refused.actions[0].state, ActionState::Rejected);
+    assert_eq!(
+        refused.actions[0]
+            .failure
+            .as_ref()
+            .map(|failure| failure.code),
+        Some(FailureCode::ApprovalDenied)
+    );
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0]
+    );
+
+    // the same action on a fresh basis is asked about again, and allowed this time
+    harness.pass_time(120).await;
+    let frame = harness.newest_frame().await;
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    let waiting = harness
+        .until(|snapshot| {
+            snapshot.actions.len() == 2
+                && snapshot
+                    .approvals
+                    .iter()
+                    .any(|a| a.decision == ApprovalDecision::Pending)
+        })
+        .await;
+    assert_eq!(waiting.actions[1].state, ActionState::AwaitingApproval);
+    let pending: Vec<ApprovalId> = waiting
+        .approvals
+        .iter()
+        .filter(|a| a.decision == ApprovalDecision::Pending)
+        .map(|a| a.approval_id)
+        .collect();
+    assert_eq!(pending.len(), 1);
+    harness.core.decide(pending[0], true).await;
+    let allowed = harness
+        .until(|snapshot| snapshot.actions[1].state.is_terminal())
+        .await;
+    assert_eq!(allowed.actions[1].state, ActionState::Succeeded);
+    assert_eq!(harness.dispatches().len(), 3);
+
+    // a decision that arrives twice changes nothing
+    harness.core.decide(pending[0], true).await;
+    harness.pass_time(50).await;
+    assert_eq!(harness.dispatches().len(), 3);
+    let log = harness.log().await;
+    assert_eq!(
+        names(&log)
+            .iter()
+            .filter(|name| **name == "approval_requested")
+            .count(),
+        2
+    );
+    assert_walks_are_legal(&log);
+}
+
+/// Take-over and resume: every coordinate from before is void, and the session goes on.
+#[tokio::test(start_paused = true)]
+async fn take_over_voids_everything_and_resume_starts_over() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let old_frame = harness.start_task("switch the lamp on").await;
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(
+            kind.clone(),
+            old_frame.meta.frame_id,
+            Some(expected.clone()),
+        )
+        .await;
+    harness.first_action_settled().await;
+
+    // the user grabs the mouse in the middle of the next action
+    harness.tapped.hold(Hold::Captures);
+    let connection = harness.connection.clone();
+    harness
+        .propose_on(
+            kind.clone(),
+            ProposalBasis::Unspecified,
+            Some(expected.clone()),
+            &connection,
+            Some(old_frame.meta.frame_id),
+        )
+        .await;
+    harness
+        .until(|snapshot| {
+            snapshot.actions.len() == 2 && snapshot.actions[1].state == ActionState::Ready
+        })
+        .await;
+    harness.core.takeover("the user moved the mouse").await;
+    let taken = harness
+        .until(|snapshot| snapshot.actions[1].state.is_terminal())
+        .await;
+    harness.tapped.release();
+    assert_eq!(taken.actions[1].state, ActionState::Cancelled);
+    assert_eq!(taken.gate.generation, Generation(1));
+    assert_eq!(taken.session.degraded_mode, DegradedMode::PausedByUser);
+
+    harness.core.resume().await;
+    let resumed = harness
+        .until(|snapshot| snapshot.gate.accepting_actions)
+        .await;
+    assert_eq!(
+        resumed.gate.generation,
+        Generation(2),
+        "resume is a new generation of its own"
+    );
+    let task = resumed.task.expect("the task is continued");
+    assert_eq!(task.source, TaskSource::Resume);
+    assert_eq!(
+        task.supersedes_task_id,
+        Some(taken.task.expect("there was a task").task_id)
+    );
+
+    // the model has to look again: the frame it had is from another epoch of the task
+    let frame = harness.newest_frame().await;
+    assert_eq!(frame.meta.cause, CaptureCause::ResumeFromInterruption);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    let done = harness
+        .until(|snapshot| snapshot.actions.len() == 3 && snapshot.actions[2].state.is_terminal())
+        .await;
+    assert_eq!(done.actions[2].state, ActionState::Succeeded);
+    assert_eq!(done.actions[2].context.generation, Generation(2));
+    assert_eq!(
+        harness.dispatches().len(),
+        6,
+        "the first and the third action reached the desktop"
+    );
+
+    let log = harness.log().await;
+    assert_eq!(
+        names(&log)
+            .iter()
+            .filter(|name| **name == "takeover_detected")
+            .count(),
+        1
+    );
+    assert!(log.iter().any(|event| matches!(
+        &event.payload,
+        CoreEvent::TaskStateChanged {
+            state: TaskState::PausedByUser,
+            ..
+        }
+    )));
+    assert_walks_are_legal(&log);
+}
+
+/// A clean stop while an action is in flight: the action finishes, the input
+/// state is put back, and the log ends with the session stopped.
+#[tokio::test(start_paused = true)]
+async fn a_clean_stop_leaves_nothing_held_and_ends_the_log() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    harness.tapped.hold(Hold::Dispatches);
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    harness
+        .until(|snapshot| snapshot.actions[0].dispatch_started_mono_ns.is_some())
+        .await;
+
+    // The desktop answers a moment into the stop: the action runs through first,
+    // then the restore the stop asked for.
+    let tapped = harness.tapped.clone();
+    tokio::spawn(async move {
+        tokio::time::advance(std::time::Duration::from_millis(30)).await;
+        tapped.release();
+    });
+    let storage = harness.core.storage().clone();
+    harness.core.clone().shutdown().await;
+    let log = storage.events_from(1).await.unwrap();
+    assert!(
+        matches!(log.last().unwrap().payload, CoreEvent::SessionStopped),
+        "{:?}",
+        names(&log)
+    );
+    assert!(harness.desktop.held().is_empty());
+    let opened = names(&log)
+        .iter()
+        .filter(|name| **name == "input_state_opened")
+        .count();
+    let restored = names(&log)
+        .iter()
+        .filter(|name| **name == "input_state_restored")
+        .count();
+    assert_eq!(opened, restored, "every entry that was opened is closed");
+    assert_eq!(harness.dispatches().len(), 3);
+    assert_walks_are_legal(&log);
+}
+
+/// I12: when events would be lost because storage is down, the loss becomes a
+/// recorded gap and the core stops itself instead of guessing.
+#[tokio::test(start_paused = true)]
+async fn events_that_cannot_be_persisted_become_a_recorded_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    let config = CoreConfig {
+        outbox_cap: 8,
+        ..CoreConfig::default()
+    };
+    let core = core_on_file(clock.clone(), dir.path(), tapped.clone()).config(config);
+    let mut harness = Harness::launch(core, tapped.clone(), clock).await;
+    harness.start_task("switch the lamp on").await;
+    harness.log().await;
+    harness.core.faults().fail_next(u32::MAX);
+
+    for _ in 0..8 {
+        harness.core.stop("stop").await;
+        harness.core.resume().await;
+    }
+    let stopped = harness
+        .until(|snapshot| {
+            snapshot.session.degraded_mode == DegradedMode::SafeStopped
+                && !snapshot.gate.accepting_actions
+        })
+        .await;
+    assert!(
+        !stopped.session.replay_complete,
+        "the session says its log is no longer complete"
+    );
+    assert!(!stopped.gate.accepting_actions);
+
+    // storage comes back: the gap itself is on record
+    harness.core.faults().clear();
+    harness
+        .until(|snapshot| !snapshot.storage_unavailable)
+        .await;
+    let log = harness.log().await;
+    let gaps: Vec<(u64, u64, String)> = log
+        .iter()
+        .filter_map(|event| match &event.payload {
+            CoreEvent::EventLogGap {
+                from_seq,
+                to_seq,
+                cause,
+            } => Some((*from_seq, *to_seq, cause.clone())),
+            _ => None,
+        })
+        .collect();
+    assert!(!gaps.is_empty(), "the loss is recorded");
+    assert!(gaps
+        .iter()
+        .all(|gap| gap.2 == "storage_unavailable" && gap.0 <= gap.1));
+    let seqs: Vec<u64> = log.iter().map(|event| event.event_seq.0).collect();
+    let inside = |seq: u64| gaps.iter().any(|gap| seq >= gap.0 && seq <= gap.1);
+    assert!(
+        !seqs.iter().any(|seq| inside(*seq)),
+        "no lost event is pretended to exist"
+    );
+    assert!(
+        (1..=*seqs.last().unwrap()).all(|seq| seqs.contains(&seq) || inside(seq)),
+        "every hole in the log is a recorded gap"
+    );
+
+    // and the next boot finds the hole on its own
+    harness.core.clone().shutdown().await;
+    let again = Harness::launch(
+        core_on_file(next_boot(), dir.path(), tapped.clone()),
+        tapped,
+        next_boot(),
+    )
+    .await;
+    let report = again.core.recovery();
+    assert!(
+        !report.log_gaps.is_empty(),
+        "the next boot finds the hole on its own"
+    );
+    assert!(report
+        .log_gaps
+        .iter()
+        .all(|gap| gap.cause == "missing_events"));
+    // it needs no help from the records: every hole it finds lies within what was recorded as lost
+    for hole in &report.log_gaps {
+        assert!(
+            (hole.from_seq..=hole.to_seq).all(&inside),
+            "the next boot found a hole ({hole:?}) where nothing was recorded as lost"
+        );
+    }
+    assert!(
+        !again.core.snapshot().await.session.replay_complete,
+        "a session that starts on a gapped log knows it"
+    );
+}
+
+/// The model's word that the task is done is a claim, not evidence.
+#[tokio::test(start_paused = true)]
+async fn a_done_action_only_completes_the_task_where_claims_are_accepted() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    harness
+        .propose(
+            ProposedKind::Done {
+                summary: "the lamp is on".to_owned(),
+            },
+            frame.meta.frame_id,
+            None,
+        )
+        .await;
+    let settled = harness.first_action_settled().await;
+    assert_eq!(settled.state, ActionState::Observed);
+    assert!(settled.success_evidence.is_none());
+    assert_ne!(
+        harness
+            .core
+            .snapshot()
+            .await
+            .task
+            .as_ref()
+            .map(|task| task.state),
+        Some(TaskState::Completed)
+    );
+
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    let config = CoreConfig {
+        accept_model_claimed_success: true,
+        ..CoreConfig::default()
+    };
+    let mut harness = Harness::launch(
+        Core::new(clock.clone())
+            .desktop(tapped.clone())
+            .probe(probe())
+            .config(config),
+        tapped,
+        clock,
+    )
+    .await;
+    let frame = harness.start_task("switch the lamp on").await;
+    harness
+        .propose(
+            ProposedKind::Done {
+                summary: "the lamp is on".to_owned(),
+            },
+            frame.meta.frame_id,
+            None,
+        )
+        .await;
+    let settled = harness.first_action_settled().await;
+    assert_eq!(settled.state, ActionState::Succeeded);
+    assert!(matches!(
+        settled.success_evidence,
+        Some(SuccessEvidence::ModelClaimed { .. })
+    ));
+    assert_eq!(
+        harness
+            .core
+            .snapshot()
+            .await
+            .task
+            .as_ref()
+            .map(|task| task.state),
+        Some(TaskState::Completed)
+    );
+}
+
+/// An action whose basis the gateway inferred is checked against a fresh frame first.
+#[tokio::test(start_paused = true)]
+async fn an_inferred_basis_is_looked_at_again_before_the_permit() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    harness.tapped.hold(Hold::Captures);
+    let (kind, expected) = click(LAMP);
+    let connection = harness.connection.clone();
+    harness
+        .propose_on(
+            kind,
+            ProposalBasis::Unspecified,
+            Some(expected),
+            &connection,
+            Some(frame.meta.frame_id),
+        )
+        .await;
+    let waiting = harness
+        .until(|snapshot| {
+            snapshot
+                .actions
+                .first()
+                .is_some_and(|action| action.state == ActionState::Ready)
+        })
+        .await;
+    let action_id = waiting.actions[0].action_id;
+
+    // while the core waits for its frame, the widget changes under the action's feet
+    let permit = DispatchPermit {
+        permit_id: PermitId::new(),
+        action_id: ActionId::new(),
+        session_id: harness.core.session_id(),
+        task_id: TaskId::new(),
+        generation: Generation(0),
+        model_epoch: ModelEpoch(0),
+        action_hash: ActionHash([0; 32]),
+        issued_mono_ns: 0,
+        expires_mono_ns: u64::MAX,
+    };
+    let (x, y) = LAMP;
+    let _ = harness
+        .desktop
+        .dispatch(
+            &permit,
+            &skydive_desktop::ExecutableCommand::MovePointer { x, y },
+        )
+        .await;
+    let _ = harness
+        .desktop
+        .dispatch(
+            &permit,
+            &skydive_desktop::ExecutableCommand::Button {
+                button: 1,
+                pressed: true,
+            },
+        )
+        .await;
+    let _ = harness
+        .desktop
+        .dispatch(
+            &permit,
+            &skydive_desktop::ExecutableCommand::Button {
+                button: 1,
+                pressed: false,
+            },
+        )
+        .await;
+
+    harness.tapped.release();
+    let rejected = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    assert_eq!(rejected.actions[0].state, ActionState::Rejected);
+    assert_eq!(
+        rejected.actions[0]
+            .failure
+            .as_ref()
+            .map(|failure| failure.code),
+        Some(FailureCode::PreconditionFailed)
+    );
+    assert!(
+        harness.desktop.dispatches_for(&action_id).is_empty(),
+        "the core's action never reached the desktop"
+    );
+    assert_eq!(
+        harness.dispatches().len(),
+        3,
+        "only the three sub-operations the test itself injected"
+    );
+}
+
+/// A basis the core cannot vouch for is refused before anything else is looked at.
+#[tokio::test(start_paused = true)]
+async fn a_stale_or_unknown_basis_is_refused() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    let (kind, expected) = click(LAMP);
+
+    harness
+        .propose(kind.clone(), FrameId(9_999), Some(expected.clone()))
+        .await;
+    harness
+        .until(|snapshot| snapshot.counters.proposals_rejected == 1)
+        .await;
+
+    harness.pass_time(1_500).await;
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    let refused = harness
+        .until(|snapshot| snapshot.counters.proposals_rejected == 2)
+        .await;
+    assert_eq!(refused.actions, [] as [skydive_protocol::Action; 0]);
+    let reasons: Vec<String> = harness
+        .log()
+        .await
+        .iter()
+        .filter_map(|event| match &event.payload {
+            CoreEvent::ProposalRejected { reason, .. } => Some(reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasons[0], "frame 9999 is not known to this session");
+    assert!(
+        reasons[1].starts_with("frame 2 is 15")
+            && reasons[1].ends_with("ms old; a basis may be at most 1000 ms old"),
+        "{}",
+        reasons[1]
+    );
+}
+
+/// An executor that dies mid-action leaves the button down; the core stops
+/// itself and says so, and a later clean stop still closes the session.
+#[tokio::test(start_paused = true)]
+async fn an_executor_that_dies_stops_the_core_and_the_session_can_still_be_closed() {
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    let dying = ExecutorConfig {
+        crash: Some(CrashPoint {
+            action: None,
+            after_sub_ops: 2,
+        }),
+    };
+    let mut harness = Harness::launch(
+        Core::new(clock.clone())
+            .desktop(tapped.clone())
+            .probe(probe())
+            .executor_config(dying),
+        tapped,
+        clock,
+    )
+    .await;
+    let frame = harness.start_task("switch the lamp on").await;
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    let died = harness
+        .until(|snapshot| snapshot.session.degraded_mode == DegradedMode::SafeStopped)
+        .await;
+    assert_eq!(died.actions[0].state, ActionState::Dispatching);
+    assert_eq!(died.open_ledger_entries, 2);
+
+    let storage = harness.core.storage().clone();
+    harness.core.clone().shutdown().await;
+    let log = storage.events_from(1).await.unwrap();
+    assert!(matches!(
+        log.last().unwrap().payload,
+        CoreEvent::SessionStopped
+    ));
+    assert!(names(&log).contains(&"session_started"));
+}
+
+/// A clock for the process that comes after a stop.
+fn next_boot() -> Arc<VirtualClock> {
+    Arc::new(VirtualClock::with_boot_id("next-boot".to_owned()))
+}

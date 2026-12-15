@@ -5,7 +5,7 @@
 **An open, real-time desktop-agent runtime. The model only proposes actions; a small core decides, dispatches and records every one, so you can always stop it, take over, and replay exactly what happened.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Design: v0.2.0](https://img.shields.io/badge/design-v0.2.0-blue.svg)](docs/architecture/design.md)
+[![Design: v0.2.1](https://img.shields.io/badge/design-v0.2.1-blue.svg)](docs/architecture/design.md)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#status)
 [![First platform: Linux X11](https://img.shields.io/badge/platform-Linux%20X11%20first-2F3437?logo=linux&logoColor=white)](#roadmap)
 
@@ -70,18 +70,29 @@ One rule never bends: the UI and the model server never call the desktop directl
 
 | | |
 |---|---|
-| Design | **v0.2.0** published: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
-| Code | **P0 (virtual core)** is starting: fake model → core → virtual desktop, with an event log and deterministic replay |
+| Design | **v0.2.1**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
+| Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
+| Model side | Driven by a scripted harness through the core's inlet. The model gateway (adapters, IPC) is the next milestone |
 | Runs on a real desktop | Not yet (P1) |
-| Install | Nothing to install yet |
+| Install | Nothing to install yet: there is no binary, only the library crates and their tests |
 
-We are publishing the design first on purpose. The hard part of a desktop agent you can trust is not the voice. It is the semantics of stopping, taking over, and recovering, and those are cheap to fix on paper and expensive to fix in code. Every promise in the design is tagged with the phase from which it holds (Appendix E), so a goal cannot be mistaken for a capability.
+We published the design first on purpose. The hard part of a desktop agent you can trust is not the voice. It is the semantics of stopping, taking over, and recovering, and those are cheap to fix on paper and expensive to fix in code. Every promise in the design is tagged with the phase from which it holds (Appendix E), so a goal cannot be mistaken for a capability.
+
+### Watch the core hold its promises
+
+You need a Rust toolchain, `protobuf-compiler` and `libsqlite3-dev`. Then, from a checkout:
+
+```sh
+cargo test -p skydive-core --test p0_gates
+```
+
+Nine tests run in about half a second on a paused clock. Each one is a promise from the design, kept against a hostile schedule: Stop landing between a proposal and its permit, a proposal from a model epoch that is already gone, a crash with a button held down, storage refusing the audit record. The property suite then throws a few thousand random sessions at the same core and checks what must always hold.
 
 ## Roadmap
 
 | Phase | What lands | Gate: what must be true to leave the phase |
 |---|---|---|
-| **P0 · Virtual core** | IDs, event envelope, action state machine, fake model, virtual desktop, SQLite event log, deterministic replay | Eight gate tests pass, among them: Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states |
+| **P0 · Virtual core** ✅ | IDs, event envelope, action state machine, scripted model, virtual desktop, SQLite event log, crash recovery, deterministic replay | Eight gate tests pass, among them: Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states. **Met on 2026-12-16; the tests run in CI on every change** |
 | **P1 · Real desktop (Linux X11)** | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and process isolation |
 | **P2 · Continuous media + cloud model** | Audio ring buffer, keyframe scheduling, model gateway, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
 | **P3 · Local model** | Python model server, optional background GUI planner | Same test set comparable with the cloud route |
@@ -104,9 +115,9 @@ Facts about OpenAI Skydive below are taken from OpenAI's public material as of 2
 
 ## Design document
 
-- **[Architecture, data model and detailed design, v0.2.0 (English)](docs/architecture/design.md)**, the current source of truth
+- **[Architecture, data model and detailed design, v0.2.1 (English)](docs/architecture/design.md)**, the current source of truth
 - [Original design, v0.1.0 (Chinese)](docs/architecture/design.zh-CN.md), archived exactly as reviewed and superseded by the English edition
-- [What changed in v0.2.0 and why](docs/architecture/design.md#appendix-d-changelog), appendix D of the design
+- [What changed and why](docs/architecture/design.md#appendix-d-changelog), appendix D of the design
 
 ## Contributing
 
