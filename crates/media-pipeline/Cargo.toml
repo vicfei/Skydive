@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 skydive-telemetry.workspace = true
+skydive-protocol.workspace = true
+bytes.workspace = true
 tokio.workspace = true
 parking_lot = "0.12"
 

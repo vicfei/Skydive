@@ -3,7 +3,10 @@
 //! Frames arrive continuously and models are slow. Nothing in here may block
 //! the core, and nothing may grow without a bound, so frames are handed over
 //! through a [`Mailbox`]: a few ordinary frames, newest first, and one keyframe
-//! that no ordinary frame can displace.
+//! that no ordinary frame can displace. The [`audio::AudioRing`] keeps the last
+//! few seconds of sound for the moment someone starts listening.
+
+pub mod audio;
 
 use parking_lot::Mutex;
 use skydive_telemetry::{Counter, Telemetry};

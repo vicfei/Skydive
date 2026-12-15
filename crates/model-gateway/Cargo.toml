@@ -1,9 +1,20 @@
 [package]
 name = "skydive-gateway"
-description = "The model adapter trait, the fake adapter and the role-bound model IPC server"
+description = "The model adapter trait, the scripted adapter and the loop that wires a model to the core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+skydive-core = { path = "../core-runtime" }
+skydive-protocol = { path = "../core-protocol" }
+skydive-action = { path = "../action-engine" }
+tokio.workspace = true
+async-trait = "0.1"
+thiserror.workspace = true
+
+[dev-dependencies]
+skydive-desktop = { path = "../desktop-api" }
 
 [lints]
 workspace = true

@@ -870,12 +870,23 @@ dependencies = [
 [[package]]
 name = "skydive-gateway"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "skydive-action",
+ "skydive-core",
+ "skydive-desktop",
+ "skydive-protocol",
+ "thiserror",
+ "tokio",
+]
 
 [[package]]
 name = "skydive-media"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "parking_lot",
+ "skydive-protocol",
  "skydive-telemetry",
  "tokio",
 ]
