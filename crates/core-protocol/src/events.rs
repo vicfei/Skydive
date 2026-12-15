@@ -343,7 +343,7 @@ impl CoreEvent {
             StopRequested { .. } => "stop_requested",
             TakeoverDetected { .. } => "takeover_detected",
             UserSpeechStarted => "user_speech_started",
-            UserSpeechEnded => "user_speechended",
+            UserSpeechEnded => "user_speech_ended",
             PermissionChanged { .. } => "permission_changed",
             PolicyChanged { .. } => "policy_changed",
             EventLogGap { .. } => "event_log_gap",
