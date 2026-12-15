@@ -54,13 +54,24 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/desktop-ui/package-lock.json
 
-      - run: npm ci --no-audit --no-fund
+      # The npm shipped with Node 22 (10.x) now and then dies with "Exit handler
+      # never called", a fault inside npm itself (npm/cli#4769). Install with the
+      # npm the page is developed on, and give the registry a second chance.
+      - name: Install
+        run: |
+          npm install -g npm@11
+          for attempt in 1 2 3; do
+            npm ci --no-audit --no-fund && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "npm ci failed; trying again"
+            sleep 5
+          done
 
       - name: The page's model of the core
         run: npm test
