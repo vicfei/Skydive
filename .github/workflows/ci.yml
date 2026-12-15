@@ -42,3 +42,28 @@ jobs:
       # The design's definition of done for P0: these fail loudly and by name.
       - name: The P0 gate tests
         run: cargo test -p skydive-core --test p0_gates
+
+  # The interactive page carries a model of the core. The model is held to the
+  # same promises, so a page that shows something the core would not do fails here.
+  ui:
+    name: Interactive page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop-ui
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop-ui/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: The page's model of the core
+        run: npm test
+
+      - name: Build
+        run: npm run build

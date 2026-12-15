@@ -72,9 +72,10 @@ One rule never bends: the UI and the model server never call the desktop directl
 |---|---|
 | Design | **v0.2.1**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
-| Model side | Driven by a scripted harness through the core's inlet. The model gateway (adapters, IPC) is the next milestone |
+| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. Real cloud and local adapters, and IPC between processes, are next |
+| Interactive page | **A live session in the browser** ([`apps/desktop-ui`](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed. Runs from a checkout; not hosted yet |
 | Runs on a real desktop | Not yet (P1) |
-| Install | Nothing to install yet: there is no binary, only the library crates and their tests |
+| Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
 
 We published the design first on purpose. The hard part of a desktop agent you can trust is not the voice. It is the semantics of stopping, taking over, and recovering, and those are cheap to fix on paper and expensive to fix in code. Every promise in the design is tagged with the phase from which it holds (Appendix E), so a goal cannot be mistaken for a capability.
 
@@ -88,13 +89,23 @@ cargo test -p skydive-core --test p0_gates
 
 Nine tests run in about half a second on a paused clock. Each one is a promise from the design, kept against a hostile schedule: Stop landing between a proposal and its permit, a proposal from a model epoch that is already gone, a crash with a button held down, storage refusing the audit record. The property suite then throws a few thousand random sessions at the same core and checks what must always hold.
 
+### Watch it in a browser
+
+The same promises, as something to play with. [`apps/desktop-ui`](apps/desktop-ui) runs a small TypeScript model of the core: a scripted model proposes, the core permits, a virtual desktop changes, and every event lands in a log beside it. Press Stop whenever you like, or queue one to land at a chosen gate and see what the core does with it. The page says on its face that it is a simulation, and its model is tested against the same promises (`npm test`).
+
+```sh
+cd apps/desktop-ui
+npm install
+npm run dev
+```
+
 ## Roadmap
 
 | Phase | What lands | Gate: what must be true to leave the phase |
 |---|---|---|
 | **P0 · Virtual core** ✅ | IDs, event envelope, action state machine, scripted model, virtual desktop, SQLite event log, crash recovery, deterministic replay | Eight gate tests pass, among them: Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states. **Met on 2026-12-16; the tests run in CI on every change** |
 | **P1 · Real desktop (Linux X11)** | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and process isolation |
-| **P2 · Continuous media + cloud model** | Audio ring buffer, keyframe scheduling, model gateway, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
+| **P2 · Continuous media + cloud model** 🔧 | **Started 2026-12-16**: audio ring buffer, bounded frame mailbox, model gateway with a scripted adapter. Next: keyframe scheduling, cloud and local adapters, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
 | **P3 · Local model** | Python model server, optional background GUI planner | Same test set comparable with the cloud route |
 | **P4+** | Incremental actions and safe preparation · performance and soak testing · macOS and Windows | |
 
