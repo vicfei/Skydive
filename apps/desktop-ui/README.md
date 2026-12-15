@@ -16,6 +16,8 @@ npm run build     # type-checks, then builds to dist/
 npm run preview   # serves dist/ at http://127.0.0.1:4173
 ```
 
+`package-lock.json` names the public npm registry and nothing else, and CI refuses a lockfile that points at a mirror. If your npm is configured to use one, write the lockfile with `npm install --registry=https://registry.npmjs.org/`.
+
 ## What you can try
 
 - **Stop.** The gate closes and the generation advances in one step. Anything without a permit is void in that step.
