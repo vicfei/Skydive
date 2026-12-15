@@ -1,8 +1,120 @@
+<div align="center">
+
 # Skydive
 
-实时桌面 Agent 的运行时底座。音频、视频和用户指令持续进入统一时间线；模型只有动作建议权，所有真实桌面输入都经 Rust Core 校验、调度和审计。
+**An open, real-time desktop-agent runtime. The model only proposes actions; a small core decides, dispatches and records every one, so you can always stop it, take over, and replay exactly what happened.**
 
-- 设计稿：[`docs/architecture/01-skydive-like-agent.md`](docs/architecture/01-skydive-like-agent.md)（v0.1.0，状态 Proposed；评审基线标签 `design-v0.1.0`）
-- 状态：设计评审中，尚未进入编码。首发平台 Linux X11。
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Design: v0.2.0 publishing](https://img.shields.io/badge/design-v0.2.0-blue.svg)](docs/architecture/design.zh-CN.md)
+[![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#status)
+[![First platform: Linux X11](https://img.shields.io/badge/platform-Linux%20X11%20first-2F3437?logo=linux&logoColor=white)](#roadmap)
 
-技术边界：Rust Core · TypeScript 桌面 UI · Python/C++/CUDA Model Server。
+*Linux (X11) first · any model, cloud or local · Rust core*
+
+</div>
+
+> **Unofficial project.** Not affiliated with, endorsed by, or connected to OpenAI.
+> OpenAI announced a ChatGPT feature called Skydive on 2026-12-14. This repository is an independent,
+> open-source runtime inspired by it. On this page, **OpenAI Skydive** always means their product.
+
+## Why this exists
+
+OpenAI Skydive showed what a persistent, audio-visual desktop agent feels like: you talk, it watches your screen, and it acts while you are still speaking. It is a closed feature of the ChatGPT macOS app, and within days a wave of open-source "voice + screenshot" clients followed.
+
+This project works on a different layer: the runtime that sits between a model and your desktop.
+
+Most agent loops look like this:
+
+```text
+screenshot → upload → reason → act → screenshot
+```
+
+That structure makes three things hard. The agent is blind while it acts. Cancelling an action that is already in flight is ill-defined. And nothing keeps an honest record of what ran, what it was based on, and why it was allowed.
+
+## What makes the core different
+
+1. **The model has no hands.** It can only emit a *proposed action*. Only the core can mint a one-shot *dispatch permit*, and the executor will not touch the operating system without one.
+2. **Perception never stops.** Audio and screen capture run on dedicated threads and are never blocked by actions, the model, the UI, or disk writes.
+3. **Every action carries its evidence.** Session, task, generation, model epoch, the frame it was based on, where that basis came from (declared by the model or inferred by the adapter), its risk class, and its expiry.
+4. **Stale intent cannot act.** A new instruction, Stop, or you touching the mouse advances the generation. Undispatched actions from the old generation fail closed. Actions that already reached the OS are reported as such, never as "cancelled".
+5. **Dispatched is not succeeded.** An action is `Succeeded` only with evidence. A crash during dispatch leaves it `Unknown` and it is never retried automatically, because nobody can prove whether the OS received the input.
+6. **Bounded everywhere, testable without a model.** Every queue has a capacity and an overflow policy. A fake model, a virtual desktop, and a virtual clock replay the whole state machine deterministically.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Mic[Microphone] --> Audio[Audio capture]
+    Screen[Screen] --> Video[Video capture]
+    User[Your text / Stop / take-over] --> Control[Control input]
+
+    Audio --> Core[Rust core runtime]
+    Video --> Core
+    Control --> Core
+
+    UI[Desktop UI] <-->|sessions, approvals, overlay, status| Core
+    Core <-->|normalised media, incremental output| Gateway[Model gateway]
+    Gateway <-->|vendor or local protocol| Model[Model server]
+
+    Core -->|Dispatch permit| Executor[Desktop executor]
+    Executor --> OS[Operating system]
+    OS --> Screen
+
+    Core --> Log[(Event log / snapshots)]
+    Core --> Metrics[Metrics and replay]
+```
+
+One rule never bends: the UI and the model server never call the desktop directly. Everything goes through the core.
+
+## Status
+
+| | |
+|---|---|
+| Design | The **v0.1.0 original (Chinese)** is in the repository; the **English v0.2.0** is being published now |
+| Code | **P0 (virtual core)** is starting: fake model → core → virtual desktop, with an event log and deterministic replay |
+| Runs on a real desktop | Not yet (P1) |
+| Install | Nothing to install yet |
+
+We are publishing the design first on purpose. The hard part of a desktop agent you can trust is not the voice. It is the semantics of stopping, taking over, and recovering, and those are cheap to fix on paper and expensive to fix in code. If that layer is interesting to you, [the design review is the most useful contribution right now](#contributing).
+
+## Roadmap
+
+| Phase | What lands | Gate: what must be true to leave the phase |
+|---|---|---|
+| **P0 · Virtual core** | IDs, event envelope, action state machine, fake model, virtual desktop, SQLite event log, deterministic replay | Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states |
+| **P1 · Real desktop (Linux X11)** | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and IPC role isolation |
+| **P2 · Continuous media + cloud model** | Audio ring buffer, keyframe scheduling, model gateway, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
+| **P3 · Local model** | Python model server, optional background GUI planner | Same test set comparable with the cloud route |
+| **P4+** | Incremental actions and safe preparation · performance and soak testing · macOS and Windows | |
+
+Details, including the three probes that run in parallel with P0, are in the design document (§21).
+
+## How it relates to OpenAI Skydive
+
+Facts about OpenAI Skydive below are taken from OpenAI's public material as of 2026-12-16 ([announcement](https://openai.com/index/meet-skydive), [help page](https://learn.chatgpt.com/docs/features/skydive)).
+
+| | OpenAI Skydive | This project (target) |
+|---|---|---|
+| Where it runs | ChatGPT desktop app, macOS 26 or later | Linux (X11) first; macOS and Windows later |
+| Who can use it | Pro plans outside the EEA, UK and Switzerland; Business Premium seats | Anyone, self-hosted |
+| Model | OpenAI's, inside ChatGPT | Any realtime model, cloud or local |
+| Developer access | No API or SDK documented | Open protocol, Rust core, pluggable model adapters |
+| Stop and take-over | Stop cancels the current action; moving the mouse or typing takes over | The same idea, made auditable: a defined point after which no new dispatch can start, and in-flight actions are never reported as cancelled if they might have run |
+| Record of what happened and why | Not covered in public documentation | Every action bound to its basis; full event log; deterministic replay; benchmarks that separate machine-verified success from model-claimed success |
+
+## Design document
+
+- [Original design, v0.1.0 (Chinese)](docs/architecture/design.zh-CN.md), archived exactly as reviewed
+- **Architecture, data model and detailed design, v0.2.0 (English)** is being published; it will live at `docs/architecture/design.md` and become the source of truth
+
+## Contributing
+
+- **Design review.** Read the design and open an issue for anything that is contradictory, underspecified, or unsafe. The most valuable findings so far have come from exactly that.
+- **Probes.** The three feasibility probes in §21 (semantic, model capability, X11 desktop) need people with a real Linux desktop and access to realtime models.
+- **Code.** P0 starts from the repository layout in §3.5. Issues labelled `good first issue` will follow once the workspace exists.
+
+Watch **Releases** to be notified when the first runnable build lands.
+
+## License
+
+[MIT](LICENSE)
