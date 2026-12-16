@@ -22,6 +22,7 @@ use crate::ingress::{
 use crate::snapshot::{CoreSnapshot, MediaHealthView, ModelHealthView, PerformanceView};
 use skydive_action::{IllegalTransition, SemanticProbe, Transition};
 use skydive_desktop::CapturedFrame;
+use skydive_media::scheduler::FrameScheduler;
 use skydive_media::MailboxSender;
 use skydive_protocol::*;
 use skydive_storage::{Backpressure, ProjectionChanges, StorageError, StorageHandle};
@@ -150,6 +151,8 @@ pub struct CoreActor {
     latest_frame: Option<FrameMeta>,
     frames_received: u64,
     frames_sent: u64,
+    /// What the model has been shown, and whether the next frame is worth its attention.
+    scheduler: FrameScheduler,
 
     model_connected: bool,
     model_capabilities: Option<ModelCapabilities>,
@@ -175,6 +178,7 @@ impl CoreActor {
             .max()
             .unwrap_or(0);
         Self {
+            scheduler: FrameScheduler::new(wires.config.max_model_fps),
             config: wires.config,
             clock: wires.clock,
             gate: wires.gate,

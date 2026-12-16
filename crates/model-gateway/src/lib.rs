@@ -6,7 +6,9 @@
 //! with tasks and frames, and tells it how its suggestions fared.
 
 use skydive_core::ModelEvent;
+use skydive_media::scheduler::{admit, Admission};
 use skydive_protocol::*;
+use skydive_telemetry::Counter;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 
@@ -27,6 +29,10 @@ pub struct FrameView {
     pub meta: FrameMeta,
     /// RGBA8 pixels, row-major, `meta.pixel_width * 4` bytes per row.
     pub pixels: Arc<[u8]>,
+    /// How old the frame was when the gateway sent it (design §5.6).
+    pub age_ms: u64,
+    /// A keyframe that was late. It was still sent, and the model should be told.
+    pub delayed: bool,
 }
 
 /// What the core decided, as far as the model is entitled to know.
@@ -151,12 +157,37 @@ pub trait ModelAdapter: Send + Sync {
     async fn next_output(&self) -> Result<ModelOutput, AdapterError>;
 }
 
+/// What the gateway needs to know that is not a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GatewayConfig {
+    /// The frame-age rule as the gateway applies it: an ordinary frame older than this is not sent (design §5.6).
+    pub max_frame_age_ms: u64,
+}
+
+impl Default for GatewayConfig {
+    fn default() -> Self {
+        Self {
+            max_frame_age_ms: 1_000,
+        }
+    }
+}
+
+/// Wires a model to a running core with the default configuration.
+pub async fn run(
+    core: skydive_core::CoreHandle,
+    clock: Arc<dyn Clock>,
+    adapter: Arc<dyn ModelAdapter>,
+) {
+    run_with(GatewayConfig::default(), core, clock, adapter).await;
+}
+
 /// Wires a model to a running core, and returns when the core is gone.
 ///
 /// The gateway owns the model's connection identity. Every proposal is stamped
 /// with the connection and with the epoch the core is on at that moment (I11):
 /// a model cannot claim an epoch; only the core can assign one.
-pub async fn run(
+pub async fn run_with(
+    config: GatewayConfig,
     core: skydive_core::CoreHandle,
     clock: Arc<dyn Clock>,
     adapter: Arc<dyn ModelAdapter>,
@@ -206,45 +237,13 @@ pub async fn run(
     let reason_of =
         |what: &str| format!("the model could not be reached while it was given {what}");
     loop {
+        // In this order, deliberately: what the model says is read before it is
+        // shown anything more. A proposal must never wait behind a frame, or a
+        // model that is slow to take frames would make its own words late
+        // (design §4.3). Frames are the one thing here that may be dropped, and
+        // the mailbox in front of them drops by policy.
         tokio::select! {
-            task = tasks.recv() => {
-                let Some(task) = task else { break };
-                newest_sent = None;
-                let view = TaskView {
-                    task_id: task.task_id,
-                    generation: task.generation,
-                    model_epoch: task.model_epoch,
-                    user_intent: task.user_intent,
-                };
-                if adapter.task(&view).await.is_err() {
-                    let _ = core.model().send(ModelEvent::Disconnected { connection_id, reason: reason_of("a task") }).await;
-                    break;
-                }
-            }
-            frame = frames.recv() => {
-                let Some(frame) = frame else { break };
-                newest_sent = Some(frame.meta.frame_id);
-                let view = FrameView { meta: frame.meta, pixels: Arc::from(frame.pixels.as_ref()) };
-                if adapter.frame(&view).await.is_err() {
-                    let _ = core.model().send(ModelEvent::Disconnected { connection_id, reason: reason_of("a frame") }).await;
-                    break;
-                }
-            }
-            event = events.recv() => {
-                match event {
-                    Ok(envelope) => {
-                        if let Some(feedback) = Feedback::from_event(&envelope.payload) {
-                            if adapter.feedback(&feedback).await.is_err() {
-                                let _ = core.model().send(ModelEvent::Disconnected { connection_id, reason: reason_of("feedback") }).await;
-                                break;
-                            }
-                        }
-                    }
-                    // Slower than the core: what was missed is the core's to keep, not the model's to need.
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
+            biased;
             output = spoken.recv() => {
                 let Some(output) = output else { break };
                 let output = match output {
@@ -269,6 +268,62 @@ pub async fn run(
                 };
                 if core.model().send(event).await.is_err() {
                     break;
+                }
+            }
+            event = events.recv() => {
+                match event {
+                    Ok(envelope) => {
+                        if let Some(feedback) = Feedback::from_event(&envelope.payload) {
+                            if adapter.feedback(&feedback).await.is_err() {
+                                let _ = core.model().send(ModelEvent::Disconnected { connection_id, reason: reason_of("feedback") }).await;
+                                break;
+                            }
+                        }
+                    }
+                    // Slower than the core: what was missed is the core's to keep, not the model's to need.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            task = tasks.recv() => {
+                let Some(task) = task else { break };
+                newest_sent = None;
+                let view = TaskView {
+                    task_id: task.task_id,
+                    generation: task.generation,
+                    model_epoch: task.model_epoch,
+                    user_intent: task.user_intent,
+                };
+                if adapter.task(&view).await.is_err() {
+                    let _ = core.model().send(ModelEvent::Disconnected { connection_id, reason: reason_of("a task") }).await;
+                    break;
+                }
+            }
+            frame = frames.recv() => {
+                let Some(frame) = frame else { break };
+                // The frame-age rule, at the last moment before the model (design §5.6): a
+                // frame may have waited here while the adapter was busy with the one before.
+                let now = clock.now_mono_ns();
+                let age_ms = now.saturating_sub(frame.meta.captured_mono_ns) / 1_000_000;
+                let admission = admit(&frame.meta, now, config.max_frame_age_ms);
+                if let Admission::Drop { .. } = admission {
+                    core.telemetry().bump(Counter::FramesStale);
+                } else {
+                    let delayed = matches!(admission, Admission::SendDelayed { .. });
+                    if delayed {
+                        core.telemetry().bump(Counter::KeyframesDelayed);
+                    }
+                    newest_sent = Some(frame.meta.frame_id);
+                    let view = FrameView {
+                        meta: frame.meta,
+                        pixels: Arc::from(frame.pixels.as_ref()),
+                        age_ms,
+                        delayed,
+                    };
+                    if adapter.frame(&view).await.is_err() {
+                        let _ = core.model().send(ModelEvent::Disconnected { connection_id, reason: reason_of("a frame") }).await;
+                        break;
+                    }
                 }
             }
         }

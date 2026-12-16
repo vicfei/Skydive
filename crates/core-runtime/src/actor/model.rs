@@ -85,6 +85,12 @@ impl CoreActor {
             connection_id: connection.connection_id,
             model_epoch: connection.model_epoch,
         });
+        // max_model_fps is a ceiling, and the model's own is the lower one (design §5.5)
+        let ceiling = match capabilities.max_video_fps {
+            Some(capacity) if capacity > 0.0 => self.config.max_model_fps.min(capacity),
+            _ => self.config.max_model_fps,
+        };
+        self.scheduler.set_max_fps(ceiling);
         self.model_connected = true;
         self.model_capabilities = Some(capabilities);
         self.model_connection = Some(connection);
@@ -104,6 +110,8 @@ impl CoreActor {
         });
         // proposals and undispatched actions of the old epoch are invalid
         self.cancel_undispatched(FailureCode::ModelEpochStale);
+        // the next model starts its view of the screen over
+        self.scheduler.reset();
     }
 
     fn on_gateway_closed(&mut self, reason: &str) {

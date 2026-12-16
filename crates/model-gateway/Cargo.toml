@@ -9,6 +9,8 @@ license.workspace = true
 skydive-core = { path = "../core-runtime" }
 skydive-protocol = { path = "../core-protocol" }
 skydive-action = { path = "../action-engine" }
+skydive-media = { path = "../media-pipeline" }
+skydive-telemetry = { path = "../telemetry" }
 tokio.workspace = true
 async-trait = "0.1"
 thiserror.workspace = true

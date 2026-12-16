@@ -16,7 +16,7 @@ use skydive_desktop::{
 };
 use skydive_media::MailboxReceiver;
 use skydive_protocol::*;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -50,21 +50,26 @@ pub enum Hold {
 /// The virtual desktop behind taps. Whatever is held waits until it is released.
 pub struct TappedDesktop {
     pub inner: Arc<VirtualDesktop>,
+    clock: Arc<dyn Clock>,
     held: [AtomicBool; 2],
     published: watch::Sender<bool>,
     uncontrolled_window: AtomicBool,
     focus_moved: AtomicBool,
+    capture_lag_ms: AtomicU64,
 }
 
 impl TappedDesktop {
     pub fn new(clock: Arc<dyn Clock>) -> Arc<Self> {
         let (published, _) = watch::channel(false);
+        let clock: Arc<dyn Clock> = clock;
         Arc::new(Self {
-            inner: Arc::new(VirtualDesktop::new(SessionId::new(), clock)),
+            inner: Arc::new(VirtualDesktop::new(SessionId::new(), clock.clone())),
+            clock,
             held: [AtomicBool::new(false), AtomicBool::new(false)],
             published,
             uncontrolled_window: AtomicBool::new(false),
             focus_moved: AtomicBool::new(false),
+            capture_lag_ms: AtomicU64::new(0),
         })
     }
 
@@ -91,6 +96,12 @@ impl TappedDesktop {
         self.focus_moved.store(true, Ordering::SeqCst);
     }
 
+    /// Makes every later capture take `ms` of virtual time, as a slow capture or
+    /// a slow encoder would. The frame is still stamped with when it began.
+    pub fn lag_capture(&self, ms: u64) {
+        self.capture_lag_ms.store(ms, Ordering::SeqCst);
+    }
+
     fn flag(&self, what: Hold) -> &AtomicBool {
         &self.held[usize::from(what == Hold::Dispatches)]
     }
@@ -114,7 +125,14 @@ impl DesktopBackend for TappedDesktop {
 
     async fn capture(&self, cause: CaptureCause) -> Result<CapturedFrame, DesktopError> {
         self.wait_while_held(Hold::Captures).await;
+        let began_mono_ns = self.clock.now_mono_ns();
+        let lag_ms = self.capture_lag_ms.load(Ordering::SeqCst);
+        if lag_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(lag_ms)).await;
+        }
         let mut frame = self.inner.capture(cause).await?;
+        // capture time is when the capture began, on the capture thread, never when it ended
+        frame.meta.captured_mono_ns = began_mono_ns;
         if self.uncontrolled_window.load(Ordering::SeqCst) {
             frame.meta.window_snapshot.controlled_test_app = false;
             frame.meta.window_snapshot.app_class = Some("some-unknown-app".to_owned());

@@ -875,7 +875,9 @@ dependencies = [
  "skydive-action",
  "skydive-core",
  "skydive-desktop",
+ "skydive-media",
  "skydive-protocol",
+ "skydive-telemetry",
  "thiserror",
  "tokio",
 ]

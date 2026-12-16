@@ -2,10 +2,14 @@
 //! scripted model, started by one task and left alone.
 
 use skydive_action::{ControlInfo, StaticProbe};
-use skydive_core::{Core, CoreHandle, CoreSnapshot};
+use skydive_core::{Core, CoreConfig, CoreHandle, CoreSnapshot};
 use skydive_desktop::VirtualDesktop;
-use skydive_gateway::{run, scripted::ScriptedModel, scripted::Step};
+use skydive_gateway::{
+    run, run_with, scripted::ScriptedModel, scripted::Step, AdapterError, Feedback, FrameView,
+    GatewayConfig, ModelAdapter, ModelOutput, TaskView,
+};
 use skydive_protocol::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -153,4 +157,118 @@ async fn a_scripted_model_carries_a_task_from_start_to_finish() {
     );
     assert!(names.contains(&"proposal_received"));
     core.shutdown().await;
+}
+
+/// A model that takes a while to set up a task, as a real model server does.
+/// While it does, the frames meant for it wait.
+struct SlowModel {
+    inner: Arc<ScriptedModel>,
+    setup: Duration,
+    shown: AtomicUsize,
+    delayed: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ModelAdapter for SlowModel {
+    fn describe(&self) -> (String, String) {
+        self.inner.describe()
+    }
+
+    fn capabilities(&self) -> ModelCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn task(&self, task: &TaskView) -> Result<(), AdapterError> {
+        tokio::time::sleep(self.setup).await;
+        self.inner.task(task).await
+    }
+
+    async fn frame(&self, frame: &FrameView) -> Result<(), AdapterError> {
+        self.shown.fetch_add(1, Ordering::SeqCst);
+        if frame.delayed {
+            self.delayed.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.frame(frame).await
+    }
+
+    async fn feedback(&self, feedback: &Feedback) -> Result<(), AdapterError> {
+        self.inner.feedback(feedback).await
+    }
+
+    async fn next_output(&self) -> Result<ModelOutput, AdapterError> {
+        self.inner.next_output().await
+    }
+}
+
+/// Frames wait in a bounded mailbox while the model is busy. What has grown
+/// too old by the time the model can look is not shown; a keyframe that waited
+/// is shown, flagged as delayed (design §5.6).
+#[tokio::test(start_paused = true)]
+async fn a_slow_model_is_never_shown_a_stale_frame() {
+    let clock = Arc::new(VirtualClock::new());
+    let desktop = Arc::new(VirtualDesktop::new(SessionId::new(), clock.clone()));
+    // a slow screen: two frames a second, so a frame can wait a while and not be replaced
+    let core = Core::new(clock.clone())
+        .desktop(desktop.clone())
+        .probe(probe())
+        .config(CoreConfig {
+            capture_fps: 2.0,
+            // the basis may be as old as the keyframe that waited; that rule is not what this is about
+            max_basis_age_ms: 2_000,
+            ..CoreConfig::default()
+        })
+        .start()
+        .expect("the core starts");
+    let slow = Arc::new(SlowModel {
+        inner: ScriptedModel::new([
+            Step::Click {
+                x: 250,
+                y: 400,
+                expect_change: true,
+            },
+            Step::Done {
+                summary: "the lamp is on".to_owned(),
+            },
+        ]),
+        setup: Duration::from_millis(900),
+        shown: AtomicUsize::new(0),
+        delayed: AtomicUsize::new(0),
+    });
+    tokio::spawn(run_with(
+        GatewayConfig {
+            max_frame_age_ms: 100,
+        },
+        core.clone(),
+        clock,
+        slow.clone(),
+    ));
+
+    core.start_task("switch the lamp on").await;
+    let settled = until(&core, |snapshot| {
+        snapshot.actions.len() == 2
+            && snapshot
+                .actions
+                .iter()
+                .all(|action| action.state.is_terminal())
+    })
+    .await;
+    assert_eq!(
+        settled.actions[0].state,
+        ActionState::Succeeded,
+        "the task is still carried to its end: {:?}",
+        settled.actions[0].failure
+    );
+    assert!(
+        settled.counters.frames_stale >= 1,
+        "what the gateway kept back is counted: {:?}",
+        settled.counters
+    );
+    assert!(
+        slow.shown.load(Ordering::SeqCst) >= 2,
+        "the model was still shown what it needed"
+    );
+    assert!(
+        slow.delayed.load(Ordering::SeqCst) >= 1,
+        "a keyframe that waited for the model arrived flagged as delayed"
+    );
 }

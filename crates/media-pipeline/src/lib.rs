@@ -7,6 +7,7 @@
 //! few seconds of sound for the moment someone starts listening.
 
 pub mod audio;
+pub mod scheduler;
 
 use parking_lot::Mutex;
 use skydive_telemetry::{Counter, Telemetry};

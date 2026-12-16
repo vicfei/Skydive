@@ -22,6 +22,8 @@ pub enum Metric {
     Audit,
     /// Permit handed over to the final gate read (L2).
     PermitToL2,
+    /// From a frame being captured to it being sent to the model.
+    FrameAgeAtSend,
 }
 
 impl Metric {
@@ -31,6 +33,7 @@ impl Metric {
         Metric::ProposalToDispatch,
         Metric::Audit,
         Metric::PermitToL2,
+        Metric::FrameAgeAtSend,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -40,6 +43,7 @@ impl Metric {
             Metric::ProposalToDispatch => "proposal_to_dispatch",
             Metric::Audit => "audit",
             Metric::PermitToL2 => "permit_to_l2",
+            Metric::FrameAgeAtSend => "frame_age_at_send",
         }
     }
 
@@ -50,6 +54,7 @@ impl Metric {
             Metric::ProposalToDispatch => 2,
             Metric::Audit => 3,
             Metric::PermitToL2 => 4,
+            Metric::FrameAgeAtSend => 5,
         }
     }
 }
@@ -144,6 +149,12 @@ pub struct Counters {
     pub audio_gaps: u64,
     pub proposals_rejected: u64,
     pub permits_refused: u64,
+    /// Ordinary frames not sent because they were too old (design §5.6).
+    pub frames_stale: u64,
+    /// Keyframes sent late, and flagged for it.
+    pub keyframes_delayed: u64,
+    /// Ordinary frames not sent because the model's frame rate was already spent.
+    pub frames_skipped: u64,
     pub queue_high_water: u32,
 }
 
@@ -155,6 +166,9 @@ pub enum Counter {
     AudioGaps,
     ProposalsRejected,
     PermitsRefused,
+    FramesStale,
+    KeyframesDelayed,
+    FramesSkipped,
 }
 
 impl Counter {
@@ -165,6 +179,9 @@ impl Counter {
             Counter::AudioGaps => 2,
             Counter::ProposalsRejected => 3,
             Counter::PermitsRefused => 4,
+            Counter::FramesStale => 5,
+            Counter::KeyframesDelayed => 6,
+            Counter::FramesSkipped => 7,
         }
     }
 }
@@ -172,8 +189,8 @@ impl Counter {
 /// In-memory telemetry for one session. Shared between the components that
 /// report into it; nothing here ever decides anything.
 pub struct Telemetry {
-    histograms: [LatencyHistogram; 5],
-    counters: [AtomicU64; 5],
+    histograms: [LatencyHistogram; 6],
+    counters: [AtomicU64; 8],
     queue_high_water: AtomicU32,
 }
 
@@ -186,20 +203,8 @@ impl Default for Telemetry {
 impl Telemetry {
     pub fn new() -> Self {
         Self {
-            histograms: [
-                LatencyHistogram::new(),
-                LatencyHistogram::new(),
-                LatencyHistogram::new(),
-                LatencyHistogram::new(),
-                LatencyHistogram::new(),
-            ],
-            counters: [
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-            ],
+            histograms: std::array::from_fn(|_| LatencyHistogram::new()),
+            counters: std::array::from_fn(|_| AtomicU64::new(0)),
             queue_high_water: AtomicU32::new(0),
         }
     }
@@ -222,6 +227,9 @@ impl Telemetry {
             audio_gaps: get(2),
             proposals_rejected: get(3),
             permits_refused: get(4),
+            frames_stale: get(5),
+            keyframes_delayed: get(6),
+            frames_skipped: get(7),
             queue_high_water: self.queue_high_water.load(Ordering::Relaxed),
         }
     }

@@ -4,8 +4,9 @@ use super::{CoreActor, FRAME_REGISTRY_CAP, RECENT_FRAMES};
 use crate::ingress::{FrameOut, MediaEvent};
 use skydive_action::Transition;
 use skydive_desktop::{region_digest, CapturedFrame};
+use skydive_media::scheduler::{admit, Admission, Decision};
 use skydive_protocol::*;
-use skydive_telemetry::Counter;
+use skydive_telemetry::{Counter, Metric};
 
 impl CoreActor {
     pub(super) fn on_media(&mut self, event: MediaEvent) {
@@ -59,16 +60,55 @@ impl CoreActor {
                 DegradedMode::PausedByUser | DegradedMode::SafeStopped
             );
         if watching {
-            // never a wait: what the model cannot keep up with is dropped and counted
-            self.frames_out.offer(
-                FrameOut {
-                    meta: meta.clone(),
-                    pixels: frame.pixels.clone(),
-                    model_epoch: self.session.model_epoch,
-                },
-                meta.keyframe,
-            );
-            self.frames_sent += 1;
+            // The scheduler decides what the model is shown. What it keeps back
+            // is still a frame to the core: an action may be waiting on it.
+            let mut meta = meta.clone();
+            let mut shown = true;
+            match self.scheduler.decide(&meta) {
+                Decision::Keyframe => meta.keyframe = true,
+                Decision::Ordinary => {}
+                // the model was shown this screen a moment ago, within its frame rate
+                Decision::Skip => {
+                    self.telemetry.bump(Counter::FramesSkipped);
+                    shown = false;
+                }
+            }
+            // The frame-age rule (design §5.6): a late ordinary frame is worth
+            // nothing to the model; a late keyframe is worth a warning.
+            let now = self.now();
+            if shown {
+                match admit(&meta, now, self.config.max_frame_age_ms) {
+                    Admission::Send => {}
+                    Admission::SendDelayed { age_ms } => {
+                        self.telemetry.bump(Counter::KeyframesDelayed);
+                        self.emit(CoreEvent::ErrorRaised {
+                            code: format!(
+                                "keyframe_delayed: frame {} was {age_ms} ms old when it was sent",
+                                meta.frame_id
+                            ),
+                            severity: Severity::Warning,
+                        });
+                    }
+                    Admission::Drop { .. } => {
+                        self.telemetry.bump(Counter::FramesStale);
+                        shown = false;
+                    }
+                }
+            }
+            if shown {
+                // never a wait: what the model cannot keep up with is dropped and counted
+                self.frames_out.offer(
+                    FrameOut {
+                        meta: meta.clone(),
+                        pixels: frame.pixels.clone(),
+                        model_epoch: self.session.model_epoch,
+                    },
+                    meta.keyframe,
+                );
+                self.frames_sent += 1;
+                self.telemetry
+                    .record_ns(Metric::FrameAgeAtSend, meta.captured_mono_ns, now);
+            }
         }
 
         match meta.cause {
