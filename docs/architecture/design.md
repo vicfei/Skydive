@@ -1,7 +1,7 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.3
+> Version: 0.2.4
 > Date: 2026-12-16
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
@@ -729,6 +729,8 @@ pub enum ActionBasisSource {
   2. a fresh keyframe is captured before dispatch (`CaptureCause::BeforeActionDispatch`) and the target region is re-verified on that frame (§7.3);
   3. metrics and benchmarks report the basis-source distribution separately (§14.2, §19.4).
 - **`NonVisualCommand`** must be stated by the proposal. An action that neither references nor declares a basis is rejected.
+
+**A request-response model is slow by nature.** Its answer arrives seconds after the frame it was shown, so a basis inferred for it is bound to a frame it never saw, and the age of that binding races the mailboxes. The pre-dispatch keyframe is what keeps such a model honest: the target is re-verified on a frame taken after its word arrived. What is open is whether the age a binding must satisfy should come from the model's capability — its measured round trip — rather than one constant for every model (P2).
 
 Actions are not cancelled merely because the picture changed, and they do not continue unconditionally:
 
@@ -3361,6 +3363,13 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.4 (2026-12-16)
+
+v0.2.4 is what a real endpoint taught the HTTP adapter. One run of the example against DashScope (`qwen3-vl-plus`) took a task from start to the user's agreement, on the default config, and got there by two corrections the local stand-in could never prompt.
+
+- **§6.2, §12.8, the adapter's honesty about frames.** The adapter declared every proposal's basis as the frame it had shown, and claimed `supports_frame_reference`. A chat model can do neither: it is shown a frame, and says what it would do. Against a fast stand-in the declaration held; against an endpoint whose answers take seconds, the declared frame was gone from the core's recent frames and every proposal was refused, with nothing the model could do about it. The adapter now reports that it cannot reference frames, leaves the basis to the gateway, and each of its proposals is bound as an inference on the newest frame the adapter was shown, as §5.6 prescribes. The pre-dispatch keyframe re-verification carries the check.
+- **§5.6, an open point: capability-derived basis ages.** With the inference in place, a binding's age races the mailboxes: one proposal was refused at 496 ms against a 400 ms limit, told so, and its successor went through. One constant for every model is the wrong shape; the limit should come from the model's measured round trip. Queued for P2.
 
 ### v0.2.3 (2026-12-16)
 

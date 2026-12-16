@@ -213,8 +213,11 @@ pub fn proposal_from_json(
         proposal_id,
         planner_id: planner_id.to_owned(),
         kind,
-        // the model was shown this frame, and no other
-        basis: ProposalBasis::DeclaredFrame(frame.frame_id),
+        // A chat model cannot reference frames: it was shown one, and says what
+        // it would do. The gateway binds the proposal to the frame the adapter
+        // was shown most recently, and the core re-verifies the target on a
+        // fresh keyframe before a permit (design 5.6, AdapterInferred).
+        basis: ProposalBasis::Unspecified,
         rationale_summary: object
             .get("rationale")
             .and_then(Value::as_str)
@@ -521,7 +524,7 @@ mod tests {
                 "expected_effect":{"region_changed":{"x":125,"y":300,"w":250,"h":200}}}"#,
         )
         .unwrap();
-        assert_eq!(proposal.basis, ProposalBasis::DeclaredFrame(FrameId(7)));
+        assert_eq!(proposal.basis, ProposalBasis::Unspecified);
         assert_eq!(proposal.planner_id, "test-model");
         assert_eq!(
             proposal.kind,

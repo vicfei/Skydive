@@ -5,7 +5,7 @@
 **An open, real-time desktop-agent runtime. The model only proposes actions; a small core decides, dispatches and records every one, so you can always stop it, take over, and replay exactly what happened.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Design: v0.2.3](https://img.shields.io/badge/design-v0.2.3-blue.svg)](docs/architecture/design.md)
+[![Design: v0.2.4](https://img.shields.io/badge/design-v0.2.4-blue.svg)](docs/architecture/design.md)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#status)
 [![First platform: Linux X11](https://img.shields.io/badge/platform-Linux%20X11%20first-2F3437?logo=linux&logoColor=white)](#roadmap)
 
@@ -70,9 +70,9 @@ One rule never bends: the UI and the model server never call the desktop directl
 
 | | |
 |---|---|
-| Design | **v0.2.3**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
+| Design | **v0.2.4**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI. **The core asks before it ends a task**: when the model says the task is done, that is put to the user as a question, and the task ends only when they agree or when they stop it |
-| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. **One adapter is written for a real model**, behind any OpenAI-compatible chat API; it is tested against a local stand-in and has not been pointed at a real endpoint yet. Local-model adapters are next |
+| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. **One adapter is written for a real model**, behind any OpenAI-compatible chat API; it has been run end to end against a local stand-in and once against a real endpoint (DashScope, `qwen3-vl-plus`): four requests, three actions, the task completed on the user's agreement. Local-model adapters are next |
 | Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over, the three gates and the question "is the task done?" can be watched and replayed in a browser |
 | Runs on a real desktop | Not yet (P1) |
 | Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
@@ -118,7 +118,9 @@ export SKYDIVE_MODEL=your-vision-model                   # or OPENAI_MODEL
 cargo run -p skydive-model-http --example virtual_task
 ```
 
-The screen is still the virtual one, so nothing on your desktop is captured or clicked. The model, the HTTP and the core are real. The core asks two kinds of question along the way, may the model type and is the task done; the example answers yes to both, and says so each time. This has been run against a local stand-in endpoint only; a run against a real one has not been made yet.
+The screen is still the virtual one, so nothing on your desktop is captured or clicked. The model, the HTTP and the core are real. The core asks two kinds of question along the way, may the model type and is the task done; the example answers yes to both, and says so each time.
+
+This has been run end to end against a local stand-in, and once against a real endpoint: DashScope, `qwen3-vl-plus`, on 2026-12-16. Four requests, sixty seconds of wall clock. The click was machine-checked against a post-action frame, the typing went through its approval, and the task ended on the user's agreement to the model's claim of being done. The model's round trip ran 5 to 24 seconds a request, and one proposal was refused for a basis that aged past the limit while its answer was in flight; the model was told, and its next proposal went through. A chat model cannot reference frames, so the gateway infers each proposal's basis and the core re-verifies the target on a fresh keyframe before a permit.
 
 ## Roadmap
 
@@ -147,7 +149,7 @@ Facts about OpenAI Skydive below are taken from OpenAI's public material as of 2
 
 ## Design document
 
-- **[Architecture, data model and detailed design, v0.2.3 (English)](docs/architecture/design.md)**, the current source of truth
+- **[Architecture, data model and detailed design, v0.2.4 (English)](docs/architecture/design.md)**, the current source of truth
 - [Original design, v0.1.0 (Chinese)](docs/architecture/design.zh-CN.md), archived exactly as reviewed and superseded by the English edition
 - [What changed and why](docs/architecture/design.md#appendix-d-changelog), appendix D of the design
 

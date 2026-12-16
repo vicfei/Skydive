@@ -37,8 +37,9 @@ const DEFAULT_TASK: &str = "The screenshot shows a test interface with two colou
 
 /// How long the example waits for something to happen before it gives up.
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
-/// How long the whole run may take.
-const TIME_LIMIT: Duration = Duration::from_secs(180);
+/// How long the whole run may take. A request-response model answers in
+/// seconds, and this run waits for several answers.
+const TIME_LIMIT: Duration = Duration::from_secs(300);
 
 fn setting(names: &[&str]) -> Option<String> {
     names
@@ -106,6 +107,11 @@ async fn main() -> std::process::ExitCode {
 
     let clock: Arc<dyn Clock> = Arc::new(BoottimeClock::new());
     let desktop = Arc::new(VirtualDesktop::new(SessionId::new(), clock.clone()));
+    // The default config serves this adapter as it serves any other: a chat
+    // model cannot reference frames, so the gateway infers the basis and the
+    // core re-verifies the target on a fresh keyframe before a permit (5.6,
+    // 7.7). The model's seconds-long round trip changes nothing the core
+    // trusts: the picture it acts on is taken after its word arrived.
     let core = Core::new(clock.clone())
         .desktop(desktop.clone())
         .probe(probe())

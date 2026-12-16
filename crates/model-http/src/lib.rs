@@ -254,8 +254,10 @@ impl ModelAdapter for HttpModel {
             incremental_action_output: true,
             barge_in: false,
             server_side_vad: false,
-            // the adapter binds every proposal to the frame the model was shown
-            supports_frame_reference: true,
+            // a chat model cannot echo a frame id: it is shown one, and says
+            // what it would do. The gateway infers the basis, and the core
+            // re-verifies the target before a permit (design 5.6, 6.2).
+            supports_frame_reference: false,
             // the answer is asked for as JSON in the prompt, not through tool calls
             supports_tool_schema: false,
             supports_session_resume: false,

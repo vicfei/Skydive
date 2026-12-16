@@ -21,7 +21,10 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
         },
     );
     assert_eq!(model.describe().1, "test-model");
-    assert!(model.capabilities().supports_frame_reference);
+    assert!(
+        !model.capabilities().supports_frame_reference,
+        "a chat model cannot echo a frame id; the gateway infers the basis"
+    );
 
     let task = task();
     model.task(&task).await.unwrap();
@@ -35,8 +38,8 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     assert_eq!(transport.asked(), 1, "three frames, one look");
     assert_eq!(
         proposal.basis,
-        ProposalBasis::DeclaredFrame(FrameId(3)),
-        "bound to the frame it was shown"
+        ProposalBasis::Unspecified,
+        "a chat model cannot reference frames; the gateway infers the basis"
     );
     assert_eq!(proposal.planner_id, "test-model");
     assert_eq!(proposal.proposal_id, "http-1");
@@ -91,7 +94,7 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     let ModelOutput::Proposal(second) = says(&model).await.unwrap() else {
         panic!("the model's answer is a proposal")
     };
-    assert_eq!(second.basis, ProposalBasis::DeclaredFrame(FrameId(5)));
+    assert_eq!(second.basis, ProposalBasis::Unspecified);
     assert_eq!(second.proposal_id, "http-2");
     assert_eq!(transport.asked(), 2);
     let (text, _) = shown(&transport.request(1));
@@ -150,7 +153,7 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     let ModelOutput::Proposal(third) = says(&model).await.unwrap() else {
         panic!("the model's answer is a proposal")
     };
-    assert_eq!(third.basis, ProposalBasis::DeclaredFrame(FrameId(7)));
+    assert_eq!(third.basis, ProposalBasis::Unspecified);
     assert_eq!(transport.asked(), 3);
     let (text, _) = shown(&transport.request(2));
     assert!(
@@ -268,7 +271,11 @@ async fn a_bad_answer_costs_time_and_a_little_patience() {
     let ModelOutput::Proposal(proposal) = says(&model).await.unwrap() else {
         panic!("the third answer is a proposal")
     };
-    assert_eq!(proposal.basis, ProposalBasis::DeclaredFrame(FrameId(3)));
+    assert_eq!(
+        proposal.basis,
+        ProposalBasis::Unspecified,
+        "the third answer's basis is inferred too"
+    );
     assert_eq!(transport.asked(), 3);
 }
 
@@ -337,7 +344,7 @@ async fn an_answer_to_a_task_that_ended_meanwhile_is_not_given() {
     let ModelOutput::Proposal(proposal) = says(&model).await.unwrap() else {
         panic!("the model's answer is a proposal")
     };
-    assert_eq!(proposal.basis, ProposalBasis::DeclaredFrame(FrameId(2)));
+    assert_eq!(proposal.basis, ProposalBasis::Unspecified);
 }
 
 #[tokio::test]
