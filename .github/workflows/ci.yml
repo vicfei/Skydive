@@ -54,34 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/desktop-ui/package-lock.json
-
-      # A lockfile written against a private mirror installs nowhere else. The
-      # page is public, so its lockfile names the public registry and nothing else.
-      - name: The lockfile names the public registry
-        run: |
-          if grep '"resolved": "http' package-lock.json | grep -v '"resolved": "https://registry.npmjs.org/'; then
-            echo "::error::package-lock.json points at a registry other than https://registry.npmjs.org/"
-            exit 1
-          fi
-
-      # The npm shipped with Node 22 (10.x) has been seen here dying with "Exit
-      # handler never called", which hides whatever went wrong (npm/cli#4769).
-      # Install with npm 11, which names the error, and retry for the days the
-      # registry stumbles.
-      - name: Install
-        run: |
-          npm install -g npm@11
-          for attempt in 1 2 3; do
-            npm ci --no-audit --no-fund && break
-            [ "$attempt" = 3 ] && exit 1
-            echo "npm ci failed; trying again"
-            sleep 5
-          done
+      - uses: ./.github/actions/page-setup
 
       - name: The page's model of the core
         run: npm test

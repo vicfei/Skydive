@@ -73,7 +73,7 @@ One rule never bends: the UI and the model server never call the desktop directl
 | Design | **v0.2.1**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
 | Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. Real cloud and local adapters, and IPC between processes, are next |
-| Interactive page | **A live session in the browser** ([`apps/desktop-ui`](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed. Runs from a checkout; not hosted yet |
+| Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed in a browser |
 | Runs on a real desktop | Not yet (P1) |
 | Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
 
@@ -91,9 +91,13 @@ Nine tests run in about half a second on a paused clock. Each one is a promise f
 
 ### Watch it in a browser
 
-The same promises, as something to play with. [`apps/desktop-ui`](apps/desktop-ui) runs a small TypeScript model of the core: a scripted model proposes, the core permits, a virtual desktop changes, and every event lands in a log beside it. Press Stop whenever you like, or queue one to land at a chosen gate and see what the core does with it. The page says on its face that it is a simulation, and its model is tested against the same promises (`npm test`).
+**Open <https://vicfei.github.io/Skydive/>.** Nothing to install.
 
-[![The interactive page: a proposal waiting for approval, with the loop under the screen and the event log beside it](docs/images/desktop-ui.jpg)](apps/desktop-ui)
+The same promises, as something to play with. [`apps/desktop-ui`](apps/desktop-ui) runs a small TypeScript model of the core: a scripted model proposes, the core permits, a virtual desktop changes, and every event lands in a log beside it. Press Stop whenever you like, or queue one to land at a chosen gate and see what the core does with it. The page says on its face that it is a simulation, and its model is tested against the same promises (`npm test`). Only a build whose tests pass is published.
+
+[![The interactive page: a proposal waiting for approval, with the loop under the screen and the event log beside it](docs/images/desktop-ui.jpg)](https://vicfei.github.io/Skydive/)
+
+To run it from a checkout instead:
 
 ```sh
 cd apps/desktop-ui

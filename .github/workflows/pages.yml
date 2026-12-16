@@ -1,0 +1,61 @@
+name: Pages
+
+# Publishes the interactive page. Its own tests run here before anything goes
+# out; CI holds the rest of the repository to the same commit.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/desktop-ui/**
+      - .github/actions/page-setup/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+# Only one deployment may be in flight at a time.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    name: Build the interactive page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop-ui
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/page-setup
+
+      # The page carries a model of the core. The model is held to the same
+      # promises, so a page that shows something the core would not do is not published.
+      - name: The page's model of the core
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          # the page is served under /Skydive/ on GitHub Pages
+          GITHUB_PAGES: 'true'
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/desktop-ui/dist
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
