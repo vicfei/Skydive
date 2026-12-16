@@ -1,7 +1,7 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.2
+> Version: 0.2.3
 > Date: 2026-12-16
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
@@ -758,11 +758,11 @@ States of an action after dispatch:
 - `Dispatched`: the input has reached the OS;
 - `Observing`: waiting for a valid post-action frame;
 - `Observed`: a post-action frame exists and change or no-change is recorded; success is neither verified nor claimed;
-- `Succeeded`: a post-condition holds and the evidence is recorded;
+- `Succeeded`: evidence of one of the three kinds below is recorded;
 - `EffectUnknown`: timeout, no valid post frame, or recovery after a crash;
 - `Failed`: the action demonstrably did not take effect.
 
-**Success needs evidence.** Two kinds exist, and they are never mixed:
+**Success needs evidence.** Three kinds exist, and they are never mixed:
 
 ```rust
 pub enum SuccessEvidence {
@@ -771,12 +771,17 @@ pub enum SuccessEvidence {
     /// There was no machine-checkable expectation; the model asserted success.
     /// Recorded, never counted as verified.
     ModelClaimed { model_epoch: ModelEpoch, frame_id: Option<FrameId>, summary: String },
+    /// The model said the task was done, and the user agreed. Recorded as the
+    /// user's word: neither checked against the screen nor merely claimed.
+    UserConfirmed { summary: String },
 }
 ```
 
-- `Succeeded` requires evidence of one kind or the other. Without a machine-checkable expectation and without a recorded model claim, an action ends as `Observed`.
+- `Succeeded` requires evidence of one kind or another. Without a machine-checkable expectation and without a recorded model claim, an action ends as `Observed`.
 - A model claim is recorded together with the epoch and the frame, so a later review knows who decided, in which epoch and on which basis.
 - The policy `accept_model_claimed_success` decides whether a claim may end an action as `Succeeded`. It defaults to `false` for tasks with real side effects.
+- **The model's word that the task is done is a claim.** Under the default policy it is not evidence: the core turns it into a completion confirmation and puts it to the user (§8.4). The task ends when the user agrees, and the `Done` action is then `Succeeded` with `UserConfirmed`.
+- **The "before" of a check is a frame from before the action.** It is the frame the action was bound to, or else the newest frame captured strictly before the OS calls began. A frame from that instant or later may already show the effect, so it is never a "before". Without one there is nothing to compare, and the action ends as `Observed`.
 - Benchmarks count machine-verified success, model-claimed success and human-labelled ground truth separately (§19.1).
 
 The minimal post-condition table for the first release:
@@ -789,7 +794,7 @@ The minimal post-condition table for the first release:
 | `Type` | `TextPresent` in the expected region when the policy can read it back | at most `Observed`; committed length is recorded |
 | `Scroll` | `RegionChanged` in the scrolled region | at most `Observed` |
 | `Wait` | timer elapsed, condition evaluated | n/a |
-| `Done` | no pending side-effect actions and a completion evidence record | rejected |
+| `Done` | no pending side-effect action, and the user's agreement (§8.4) | at most `Observed`; the task stays open |
 
 The complete table, per action kind and application class, is a Gate (P2).
 
@@ -1010,7 +1015,7 @@ pub enum ActionKind {
 - `Key` covers navigation and shortcuts such as Enter, Tab, Escape and Ctrl+S. Its key set is allow-listed in policy (§7.10, §17.2).
 - Scroll deltas are in notches. One notch is one wheel click (on X11, buttons 4 to 7). Smooth scrolling is out of scope for the first release.
 - Double-click and drag are not in the first release. They are added when the task set needs them (§24).
-- `Label` is drawn by the UI and produces no desktop input. `Done` produces no OS side effect but must pass the completion check.
+- `Label` is drawn by the UI and produces no desktop input. `Done` produces no OS side effect. It is the model's claim that the task is done, and it must pass the completion check (§5.7), which under the default policy includes the user's agreement (§8.4).
 
 ### 7.3 Targets and coordinate spaces
 
@@ -1150,7 +1155,7 @@ The probe sits on the dispatch critical path. On Linux it crosses D-Bus for ever
 | `Validated` | `Expired` | Expired before approval or readiness. |
 | `AwaitingApproval` | `Ready` | A valid approval. |
 | `AwaitingApproval` | `Rejected` | Denied or revoked. |
-| `AwaitingApproval` | `Expired` | The approval or the action expired. |
+| `AwaitingApproval` | `Expired` | The approval expired. |
 | `Ready` | `Dispatching` | A permit was issued, in one transaction (§11.3). |
 | `Ready` | `Cancelled` | Stop, take-over or a new generation. |
 | `Ready` | `Superseded` | Replaced by a newer plan. |
@@ -1214,6 +1219,8 @@ stateDiagram-v2
 ```
 
 Persisted state strings, once published, are never reused or redefined. Transitions are executed only by the `CoreActor`. The executor and the UI may submit transition requests or fact events.
+
+**An action waiting for the user has no clock of its own.** While an action is `AwaitingApproval`, its expiry does not run. An action's clock (`action_ttl_ms`, two seconds by default) is the time it has to reach a permit. A question to a person takes as long as a person takes, which is the approval's clock (`approval_ttl_ms`, thirty seconds by default; §8.4). When the user allows, the action's clock starts again from that moment, so an answer given late in the approval's validity still leaves the action its full time to reach a permit. An approval nobody answers expires on its own clock, and the action with it.
 
 **State `Dispatching` has one meaning.** It is entered in the same transaction that issues the permit (§11.3) and it means: *a permit exists, and the OS call may or may not have started*. The start of the OS call itself is the event `DispatchStarted` (L2, §4.4), recorded with `dispatch_started_mono_ns`. It is not a separate state, because recovery cannot tell the two apart: `DispatchStarted` is not awaited on the dispatch path, so a crash leaves every `Dispatching` action `Unknown` regardless.
 
@@ -1364,6 +1371,8 @@ An approval is bound to:
 - creation and expiry times;
 - the user's final decision.
 
+An approval is valid for `approval_ttl_ms`, thirty seconds by default. Nothing is approved by waiting: when it expires, the action it is about expires too. While it is open, the action's own clock does not run (§7.6).
+
 A new approval is required when:
 
 - action parameters change;
@@ -1375,6 +1384,20 @@ A new approval is required when:
 - the same action is proposed again.
 
 High-risk actions need an explicit Allow or Deny. There is no auto-approving countdown. Whether ordinary low-risk actions run automatically is a policy decision.
+
+**Completion is the user's to confirm.** A model that says `Done` is making a claim, like any other (§5.7). Under the default policy the core turns the claim into a completion confirmation:
+
+- an `Approval` for the `Done` action, whose summary is the model's own words about what it did;
+- without an expiry: nothing is held while it waits, and what it refers to does not change with a new frame;
+- while it is open, the model is asked for nothing else. The core waits.
+
+The user's answer is the decision:
+
+- **Allow**: the action runs, which touches nothing, and ends `Succeeded` with `UserConfirmed`. The task is `Completed`.
+- **Deny**: the action ends `Rejected` and the task stays open. The model is told that the user does not agree that the task is done. It looks at the screen again; if it has nothing new to propose, it says the same, and that is a new claim and a new question (the last rule above).
+- **Stop, take-over or a new task**: as for any question. The action is `Cancelled`, never agreed to, and an answer that arrives afterwards decides nothing.
+
+The confirmation ends with the user's word or with a control, never with time. Where the policy takes the model's word (`accept_model_claimed_success`, for a desktop without real side effects), no confirmation is asked, and the claim ends the action as `Succeeded` with `ModelClaimed`.
 
 ### 8.5 Defence against screen prompt injection
 
@@ -2368,6 +2391,8 @@ The approval view shows:
 
 It never shows only "the model considers this safe".
 
+A completion confirmation (§8.4) is shown as what it is: the question whether the task is done, with the model's own words, and no countdown. Its answers are that the task is done and that it is not, and the view says that this is the user's call.
+
 ### 13.4 Debug view
 
 The debug view offers:
@@ -3319,7 +3344,7 @@ sequenceDiagram
 | Linearization point | One of L1 (gate close), L2 (dispatch start) and L3 (dispatch complete) |
 | Dispatched | The OS input call has returned; the task effect is not yet known |
 | Observed | A post-action frame exists; success is neither verified nor claimed |
-| Succeeded | A post-condition holds and the evidence is recorded |
+| Succeeded | Evidence is recorded and typed: a post-condition the core checked, the model's word where the policy takes it, or the user's agreement that the task is done |
 | Effect unknown | The effect of a dispatched action cannot be determined |
 | Unknown | For an action: a crash left it undecidable whether the OS received input. For a risk: no evidence was available |
 | Input-state ledger | The write-ahead record of every piece of shared desktop input state the agent changes |
@@ -3332,6 +3357,16 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.3 (2026-12-16)
+
+v0.2.3 closes the open point of v0.2.2: the model says the task is done, and the user can now say whether they agree. Two defects in the approval path that the gateway loop exposed are fixed with it.
+
+- **§5.7, §8.4, the completion confirmation.** Under the default policy a `Done` is not evidence and not a decision: the core turns it into an `Approval` for the `Done` action, with the model's own summary, and no expiry. Nothing is held while it waits, and the model is asked for nothing else. Allow ends the action `Succeeded` with a third kind of evidence, `UserConfirmed`, and the task `Completed`. Deny ends it `Rejected`, the task stays open, and the model is told that the user does not agree. Stop cancels it like any question. Where `accept_model_claimed_success` is set, the claim ends the task as before.
+- **§7.6, the clock of a waiting action.** An action in `AwaitingApproval` was expired by its own clock, two seconds by default, while the question about it is valid for thirty. A question was therefore unanswerable in practice: the action was gone long before the user got to it, and an answer that did arrive in time had nothing left to allow. The action's clock now starts when the user has answered. An approval that nobody answers still expires on its own clock, and the action with it.
+- **§5.7, the "before" of a check.** When the frame an action was bound to was no longer held, the core took the newest frame up to the instant the OS calls began. On the after-dispatch capture that is the action's own frame, taken in the same instant, and it already shows the effect: a click that worked was ended `Failed`. A "before" is now strictly before the OS calls began; without one, the action is `Observed`.
+- **§12.8, what a model is told about a decision.** The gateway reports the user's decision on an action to the adapter (`Feedback::Decision`), apart from what became of the action. A model whose claim was refused is told to look at the screen again and keep going, not to say the same thing again; one that was refused an action, or whose question went unanswered, is told which of the two it was.
+- **§13.3, the completion view.** The approval view has a second form for the completion confirmation, without a countdown.
 
 ### v0.2.2 (2026-12-16)
 
@@ -3351,7 +3386,7 @@ v0.2.2 closes a gap that the gateway made visible: the scripted model typed into
 - **§12.8, a second adapter.** A model behind any OpenAI-compatible chat API (`skydive-model-http`). One suggestion is one request: the task, what became of the suggestions before it, and the newest frame as a JPEG with no side longer than 1280 pixels. The answer is read strictly into one `ProposedAction` in an agreed JSON shape, with coordinates as thousandths of the frame; anything else is dropped, costs time, and three such answers in a row make the model unreachable. The model is asked only when it is its turn, and always on a frame captured after the core was done with its last suggestion. Its capability report says what it is: screenshots on request rather than a stream, and a look at most twice a second.
 - **§6.1, what a model is told when a task continues.** A resume starts a new task record (§8.3). The gateway is told which task a task continues, so that what happened before a stop is still what the model knows when it goes on.
 - **§12.3, the task on a socket.** A model on a socket is told the task it is given: `task_created` is part of its batches.
-- **§5.7, an open point.** Under the default policy the model's `Done` ends the action as `Observed` and leaves the task open. The adapter then stops asking: asked, it would say the same, and the next word is the user's. The design has no way yet for the user to say "agreed, it is done" other than Stop; the UI that shows the claim and takes that word is P2 work.
+- **§5.7, an open point.** Under the default policy the model's `Done` ends the action as `Observed` and leaves the task open. The adapter then stops asking: asked, it would say the same, and the next word is the user's. The design has no way yet for the user to say "agreed, it is done" other than Stop; the UI that shows the claim and takes that word is P2 work. (Closed in v0.2.3: the completion confirmation.)
 
 ### v0.2.1 (2026-12-16)
 

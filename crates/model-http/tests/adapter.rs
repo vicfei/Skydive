@@ -103,8 +103,8 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     );
     assert!(!text.contains("Nothing yet"));
 
-    // The second answer says the task is done, and the core leaves the task open.
-    // The model is not asked again, however many frames come: that is the user's to answer.
+    // The second answer says the task is done. The core puts that to the user,
+    // and while they think, the model is not asked, however many frames come.
     let action_id = ActionId::new();
     model
         .feedback(&Feedback::ProposalAccepted {
@@ -116,8 +116,8 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     model
         .feedback(&Feedback::ActionState {
             action_id,
-            from: ActionState::Ready,
-            to: ActionState::Observed,
+            from: ActionState::Validated,
+            to: ActionState::AwaitingApproval,
         })
         .await
         .unwrap();
@@ -125,9 +125,22 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     asks_nothing(&model).await;
     assert_eq!(transport.asked(), 2);
 
-    // the user says to go on with the same task: the model is asked, and told what it said before
-    model.task(&task).await.unwrap();
-    asks_nothing(&model).await;
+    // the user does not agree: the model is asked again, and told so
+    model
+        .feedback(&Feedback::Decision {
+            action_id,
+            allow: false,
+        })
+        .await
+        .unwrap();
+    model
+        .feedback(&Feedback::ActionState {
+            action_id,
+            from: ActionState::AwaitingApproval,
+            to: ActionState::Rejected,
+        })
+        .await
+        .unwrap();
     model.frame(&frame(7, 0)).await.unwrap();
     transport
         .answers
@@ -141,7 +154,9 @@ async fn the_model_is_asked_on_the_newest_frame_once_per_turn() {
     assert_eq!(transport.asked(), 3);
     let (text, _) = shown(&transport.request(2));
     assert!(
-        text.contains("You say the task is done: observed. The task is still open: the user has not said it is done."),
+        text.contains(
+            "You say the task is done: the user does not agree that the task is done. Look at the screen again and keep going."
+        ),
         "{text}"
     );
 }
@@ -323,4 +338,105 @@ async fn an_answer_to_a_task_that_ended_meanwhile_is_not_given() {
         panic!("the model's answer is a proposal")
     };
     assert_eq!(proposal.basis, ProposalBasis::DeclaredFrame(FrameId(2)));
+}
+
+#[tokio::test]
+async fn a_user_who_agrees_that_the_task_is_done_ends_the_asking() {
+    let transport = Scripted::new([Ok(DONE.to_owned())]);
+    let model = HttpModel::new("m", transport.clone(), AdapterConfig::default());
+    model.task(&task()).await.unwrap();
+    model.frame(&frame(1, 0)).await.unwrap();
+    says(&model).await.unwrap();
+    let action_id = ActionId::new();
+    let answers = [
+        Feedback::ProposalAccepted {
+            proposal_id: "http-1".to_owned(),
+            action_id,
+        },
+        Feedback::Decision {
+            action_id,
+            allow: true,
+        },
+        Feedback::ActionState {
+            action_id,
+            from: ActionState::AwaitingApproval,
+            to: ActionState::Succeeded,
+        },
+        Feedback::TaskState {
+            state: TaskState::Completed,
+        },
+    ];
+    for answer in &answers {
+        model.feedback(answer).await.unwrap();
+    }
+    model.frame(&frame(2, 0)).await.unwrap();
+    asks_nothing(&model).await;
+    assert_eq!(
+        transport.asked(),
+        1,
+        "the task is over: there is nothing left to ask"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_action_and_an_unanswered_one_are_told_apart() {
+    let transport = Scripted::new([Ok(TYPE.to_owned()), Ok(TYPE.to_owned())]);
+    let model = HttpModel::new("m", transport.clone(), AdapterConfig::default());
+    model.task(&task()).await.unwrap();
+    model.frame(&frame(1, 0)).await.unwrap();
+    says(&model).await.unwrap();
+    let first = ActionId::new();
+    for answer in [
+        Feedback::ProposalAccepted {
+            proposal_id: "http-1".to_owned(),
+            action_id: first,
+        },
+        Feedback::Decision {
+            action_id: first,
+            allow: false,
+        },
+        Feedback::ActionState {
+            action_id: first,
+            from: ActionState::AwaitingApproval,
+            to: ActionState::Rejected,
+        },
+    ] {
+        model.feedback(&answer).await.unwrap();
+    }
+    model.frame(&frame(2, 0)).await.unwrap();
+    says(&model).await.unwrap();
+    let second = ActionId::new();
+    for answer in [
+        Feedback::ProposalAccepted {
+            proposal_id: "http-2".to_owned(),
+            action_id: second,
+        },
+        Feedback::Decision {
+            action_id: second,
+            allow: false,
+        },
+        Feedback::ActionState {
+            action_id: second,
+            from: ActionState::AwaitingApproval,
+            to: ActionState::Expired,
+        },
+    ] {
+        model.feedback(&answer).await.unwrap();
+    }
+    model.frame(&frame(3, 0)).await.unwrap();
+    transport
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Ok(TYPE.to_owned()));
+    says(&model).await.unwrap();
+    let (text, _) = shown(&transport.request(2));
+    assert!(
+        text.contains("You type \"hello\": the user refused."),
+        "{text}"
+    );
+    assert!(
+        text.contains("You type \"hello\": nobody answered in time, so it was not approved."),
+        "{text}"
+    );
 }

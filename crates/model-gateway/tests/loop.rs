@@ -122,8 +122,16 @@ async fn a_scripted_model_carries_a_task_from_start_to_finish() {
             ActionState::Succeeded,
             ActionState::Succeeded,
             ActionState::Observed,
-            ActionState::Observed
+            ActionState::Succeeded
         ]
+    );
+    // The last step is the model's word that the task is done, which the core
+    // puts to the user; the user here says yes, and that is what ends the task.
+    assert_eq!(
+        settled.actions[3].success_evidence,
+        Some(SuccessEvidence::UserConfirmed {
+            summary: "the lamp is on and it says hello".to_owned()
+        })
     );
     for action in &settled.actions[..2] {
         assert!(
@@ -152,8 +160,8 @@ async fn a_scripted_model_carries_a_task_from_start_to_finish() {
             .iter()
             .filter(|name| **name == "approval_requested")
             .count(),
-        1,
-        "typing is the one thing that needed asking"
+        2,
+        "asked about typing, and about whether the task is done"
     );
     assert!(names.contains(&"proposal_received"));
     core.shutdown().await;
@@ -215,6 +223,8 @@ async fn a_slow_model_is_never_shown_a_stale_frame() {
             capture_fps: 2.0,
             // the basis may be as old as the keyframe that waited; that rule is not what this is about
             max_basis_age_ms: 2_000,
+            // nor is the question the core asks about a claim of being done
+            accept_model_claimed_success: true,
             ..CoreConfig::default()
         })
         .start()

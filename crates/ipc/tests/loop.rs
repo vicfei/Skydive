@@ -366,10 +366,12 @@ async fn the_loop_runs_with_the_model_and_the_user_in_other_places() {
     let states: Vec<ActionState> = settled.actions.iter().map(|action| action.state).collect();
     assert_eq!(
         states,
+        // the last of the three is the model's word that the task is done, which
+        // the user agreed to: that is what the third Succeeded rests on
         vec![
             ActionState::Succeeded,
             ActionState::Succeeded,
-            ActionState::Observed
+            ActionState::Succeeded
         ]
     );
     assert!(desktop.widgets()[0].toggled);
@@ -385,6 +387,12 @@ async fn the_loop_runs_with_the_model_and_the_user_in_other_places() {
             .iter()
             .any(|line| line.starts_with("approval_request medium")),
         "the user was shown the question: {:?}",
+        seen.lines
+    );
+    assert!(
+        seen.lines.iter().any(|line| line
+            .contains("The agent says the task is done: the lamp is on and it says hello")),
+        "the user was asked whether the task is done, in the model's words: {:?}",
         seen.lines
     );
     // the question says where the text will go, and that the task already changed something
@@ -425,8 +433,8 @@ async fn the_loop_runs_with_the_model_and_the_user_in_other_places() {
         log.iter()
             .filter(|event| matches!(event.payload, CoreEvent::ApprovalRequested { .. }))
             .count(),
-        1,
-        "typing is asked about once, and the click never"
+        2,
+        "asked about typing once and never about the click, and asked whether the task is done"
     );
     assert!(
         !log.iter().any(|event| matches!(&event.payload, CoreEvent::ErrorRaised { code, .. } if code.starts_with("protocol_violation"))),

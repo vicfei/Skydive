@@ -43,13 +43,14 @@ export const TERMINAL: ReadonlySet<Phase> = new Set(['succeeded', 'observed', 'f
 /** Nothing in these states has a permit. Stop voids all of it. */
 const UNDISPATCHED: ReadonlySet<Phase> = new Set(['proposed', 'validated', 'awaiting_approval', 'ready']);
 
-export type TaskPhase = 'idle' | 'observing' | 'waiting_for_approval' | 'executing' | 'waiting_for_observation' | 'paused_by_user';
+export type TaskPhase = 'idle' | 'observing' | 'waiting_for_approval' | 'executing' | 'waiting_for_observation' | 'completed' | 'paused_by_user';
 export const TASK_LABEL: Record<TaskPhase, string> = {
   idle: 'Idle',
   observing: 'Observing',
   waiting_for_approval: 'WaitingForApproval',
   executing: 'Executing',
   waiting_for_observation: 'WaitingForObservation',
+  completed: 'Completed',
   paused_by_user: 'PausedByUser',
 };
 
@@ -120,7 +121,8 @@ export interface Snapshot {
   stepsLeft: number;
   /** A Stop or take-over waiting for an action to reach a phase. */
   queued: { kind: 'stop' | 'takeover'; phase: Phase } | null;
-  approval: { id: number; label: string; risk: string } | null;
+  /** The question the core is putting to the user, if any: about an action, or about whether the task is done. */
+  approval: { id: number; label: string; risk: string; kind: 'action' | 'completion'; claim: string } | null;
 }
 
 interface Step {
@@ -138,6 +140,10 @@ interface Step {
   observation: number;
   effect: (core: SimCore) => void;
   evidence: string;
+  /** The model's claim that the task is done. It is put to the user, never assumed. */
+  claimsDone?: true;
+  /** What the model says was achieved, in its own words. */
+  claim?: string;
 }
 
 export const SCREEN = { width: 320, height: 216 };
@@ -190,9 +196,14 @@ export const SCRIPT: Step[] = [
     os: 0,
     observation: 0,
     effect: () => undefined,
-    evidence: 'Observed · a claim, not evidence',
+    evidence: 'UserConfirmed · you agreed that the task is done',
+    claimsDone: true,
+    claim: 'the lamp is on and “hello” is in Message',
   },
 ];
+
+/** What the model says when it has nothing new: the task is done, as it said before. */
+const DONE_AGAIN = SCRIPT[SCRIPT.length - 1];
 
 export const TASK_TEXT = 'Switch the lamp on, then type hello into Message';
 
@@ -261,9 +272,17 @@ export class SimCore {
       lampOn: this.lampOn,
       typed: this.typed,
       frames: this.frames,
-      stepsLeft: SCRIPT.length - this.cursor,
+      stepsLeft: Math.max(0, SCRIPT.length - this.cursor),
       queued: this.armed ? { kind: this.armed.kind, phase: this.armed.phase } : null,
-      approval: waiting ? { id: waiting.id, label: waiting.label, risk: waiting.risk } : null,
+      approval: waiting
+        ? {
+            id: waiting.id,
+            label: waiting.label,
+            risk: waiting.risk,
+            kind: this.stepOf.get(waiting.id)?.claimsDone ? 'completion' : 'action',
+            claim: this.stepOf.get(waiting.id)?.claim ?? '',
+          }
+        : null,
     };
   }
 
@@ -304,9 +323,9 @@ export class SimCore {
     this.setTask('paused_by_user');
   }
 
-  /** Resume is a new generation: nothing proposed before may be reused. */
+  /** Resume is a new generation: nothing proposed before may be reused. A task that is complete stays complete. */
   resume() {
-    if (this.task === null || this.running) return;
+    if (this.task === null || this.running || this.taskPhase === 'completed') return;
     this.advance('resume');
     this.cancelUndispatched('GenerationStale');
     this.pausedBy = null;
@@ -379,8 +398,9 @@ export class SimCore {
 
   /** The scripted model proposes the next thing, once the core has room for it. */
   private maybePropose() {
-    const step = SCRIPT[this.cursor];
-    if (!step || !this.running || !this.gateOpen || this.proposing) return;
+    // with nothing new to propose and the task still open, it says again that the task is done
+    const step = SCRIPT[this.cursor] ?? DONE_AGAIN;
+    if (!this.running || !this.gateOpen || this.proposing) return;
     if (this.actions.some((action) => !TERMINAL.has(action.phase))) return;
     this.proposing = true;
     const frameAt = this.now;
@@ -413,6 +433,13 @@ export class SimCore {
     this.emit('proposal_received', `a${action.id} · basis: frame ${this.frames} (declared by the model)`, 'agent', action.id);
     this.emit('action_created', `a${action.id} · generation ${action.generation} · epoch ${this.epoch}`, 'info', action.id);
     this.move(action, 'validated');
+    if (step.claimsDone) {
+      // the model's word that the task is done is a claim: it is put to the user, and it does not go stale
+      this.move(action, 'awaiting_approval');
+      this.emit('approval_requested', `ap-1 · a${action.id} · the model says the task is done`, 'warn', action.id);
+      this.setTask('waiting_for_approval');
+      return;
+    }
     if (step.risk === 'Medium') {
       this.move(action, 'awaiting_approval');
       this.emit('approval_requested', `ap-1 · a${action.id} · ${step.risk} risk under the current policy`, 'warn', action.id);
@@ -460,9 +487,17 @@ export class SimCore {
             this.move(action, 'observing');
             this.emit('observation_completed', `a${action.id} · frame ${this.frames} · ${step.evidence}`, 'ok', action.id);
             action.evidence = step.evidence;
-            this.move(action, step.evidence.startsWith('MachineChecked') ? 'succeeded' : 'observed');
+            // only what was merely seen ends as Observed; a checked effect or the user's agreement is a success
+            this.move(action, step.evidence.startsWith('Observed') ? 'observed' : 'succeeded');
             // a settled step is behind us whether or not the session was paused meanwhile
             this.cursor += 1;
+            if (step.claimsDone && action.phase === 'succeeded') {
+              // the user agreed: that, and only that, is what ends the task
+              this.running = false;
+              this.gateOpen = false;
+              this.setTask('completed');
+              return;
+            }
             if (this.running) {
               this.setTask('observing');
               this.later(60, () => this.maybePropose());

@@ -13,12 +13,12 @@
 //! real is the model, the HTTP, and the core: every suggestion goes through the
 //! gates, and nothing reaches the "desktop" without a permit.
 //!
-//! The example answers the core's one question (may the model type?) with yes.
-//! By default the core does not take the model's word that the task is done
-//! (design §5.7); `--accept-claims` lets that word end the task.
+//! The core asks the user two things here: may the model type, and, when the
+//! model says the task is done, does the user agree (design §8.4). The example
+//! answers yes to both, and says so.
 
 use skydive_action::{ControlInfo, StaticProbe};
-use skydive_core::{Core, CoreConfig};
+use skydive_core::Core;
 use skydive_desktop::VirtualDesktop;
 use skydive_gateway::{run_with, GatewayConfig, ModelAdapter};
 use skydive_model_http::{
@@ -79,7 +79,6 @@ impl ChatTransport for Watched {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let accept_claims = args.iter().any(|arg| arg == "--accept-claims");
     let words: Vec<String> = args
         .iter()
         .filter(|arg| !arg.starts_with("--"))
@@ -110,10 +109,6 @@ async fn main() -> std::process::ExitCode {
     let core = Core::new(clock.clone())
         .desktop(desktop.clone())
         .probe(probe())
-        .config(CoreConfig {
-            accept_model_claimed_success: accept_claims,
-            ..CoreConfig::default()
-        })
         .start()
         .expect("the core starts");
     let transport = Arc::new(Watched {
@@ -143,7 +138,18 @@ async fn main() -> std::process::ExitCode {
             println!("  {}", envelope.describe());
             if let CoreEvent::ApprovalRequested { approval_id, .. } = &envelope.payload {
                 questions += 1;
-                println!("  (the example answers: yes)");
+                // the core's own words for the question
+                let asked = core
+                    .snapshot()
+                    .await
+                    .approvals
+                    .iter()
+                    .find(|approval| approval.approval_id == *approval_id)
+                    .map_or_else(String::new, |approval| approval.summary.clone());
+                println!(
+                    "  (asked: {}. The example answers: yes)",
+                    asked.trim_end_matches('.')
+                );
                 core.decide(*approval_id, true).await;
             }
             idle = Instant::now();
@@ -160,15 +166,6 @@ async fn main() -> std::process::ExitCode {
             break (
                 "the model could not be reached, and the core closed its connection",
                 false,
-            );
-        }
-        let said_done = snapshot.actions.iter().any(|action| {
-            matches!(action.kind, ActionKind::Done { .. }) && action.state.is_terminal()
-        });
-        if said_done && idle.elapsed() > Duration::from_secs(5) {
-            break (
-                "the model said it is done, and is not asked again: the task stays open until the user says so (run with --accept-claims to take the model's word)",
-                true,
             );
         }
         if idle.elapsed() > IDLE_LIMIT {

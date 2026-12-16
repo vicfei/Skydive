@@ -96,6 +96,17 @@ async fn an_approval_is_asked_for_and_never_assumed() {
         "nothing happens while the question is open"
     );
 
+    // The user is given thirty seconds to answer, and an action's own clock is
+    // two. Waiting for the user is not waiting for a permit: the question is
+    // still open long after that clock would have run out (design §8.4).
+    harness.pass_time(3_000).await;
+    let still = harness.core.snapshot().await;
+    assert_eq!(still.actions[0].state, ActionState::AwaitingApproval);
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0]
+    );
+
     // refusing it ends the action for good
     let approval_id = waiting.approvals[0].approval_id;
     harness.core.decide(approval_id, false).await;
@@ -138,7 +149,12 @@ async fn an_approval_is_asked_for_and_never_assumed() {
         .map(|a| a.approval_id)
         .collect();
     assert_eq!(pending.len(), 1);
+    // answered just before the question would have expired
+    harness.pass_time(26_000).await;
+    let still = harness.core.snapshot().await;
+    assert_eq!(still.actions[1].state, ActionState::AwaitingApproval);
     harness.core.decide(pending[0], true).await;
+    // the action's clock started again with the answer: it runs, and is not expired on the spot
     let allowed = harness
         .until(|snapshot| snapshot.actions[1].state.is_terminal())
         .await;
@@ -437,34 +453,116 @@ async fn events_that_cannot_be_persisted_become_a_recorded_gap() {
 }
 
 /// The model's word that the task is done is a claim, not evidence.
+/// Under the default policy the model's word that the task is done is a claim,
+/// and a claim is a question to the user (design §5.7, §8.4). Nothing is held
+/// while it waits and it does not go stale: the user's answer is the record.
 #[tokio::test(start_paused = true)]
-async fn a_done_action_only_completes_the_task_where_claims_are_accepted() {
+async fn a_models_word_that_the_task_is_done_is_a_question_to_the_user() {
     let clock = Arc::new(VirtualClock::new());
     let mut harness = Harness::start(clock).await;
     let frame = harness.start_task("switch the lamp on").await;
-    harness
-        .propose(
-            ProposedKind::Done {
-                summary: "the lamp is on".to_owned(),
-            },
-            frame.meta.frame_id,
-            None,
-        )
+    let done = || ProposedKind::Done {
+        summary: "the lamp is on".to_owned(),
+    };
+    harness.propose(done(), frame.meta.frame_id, None).await;
+
+    let asked = harness
+        .until(|snapshot| snapshot.actions[0].state == ActionState::AwaitingApproval)
         .await;
-    let settled = harness.first_action_settled().await;
-    assert_eq!(settled.state, ActionState::Observed);
-    assert!(settled.success_evidence.is_none());
-    assert_ne!(
-        harness
-            .core
-            .snapshot()
-            .await
-            .task
+    assert_eq!(
+        asked.task.as_ref().map(|task| task.state),
+        Some(TaskState::WaitingForApproval)
+    );
+    let approval = asked.approvals[0].clone();
+    assert_eq!(
+        approval.summary, "The agent says the task is done: the lamp is on",
+        "the question says what the model claimed"
+    );
+    assert_eq!(
+        approval.expires_mono_ns,
+        u64::MAX,
+        "a completion confirmation does not go stale"
+    );
+
+    // far longer than an action's own clock and than an approval's: still open
+    harness.pass_time(60_000).await;
+    let waiting = harness.core.snapshot().await;
+    assert_eq!(waiting.actions[0].state, ActionState::AwaitingApproval);
+    assert!(waiting.actions[0].success_evidence.is_none());
+
+    // the user does not agree: the claim is refused, and the task goes on
+    harness.core.decide(approval.approval_id, false).await;
+    let refused = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    assert_eq!(refused.actions[0].state, ActionState::Rejected);
+    assert_eq!(
+        refused.actions[0]
+            .failure
             .as_ref()
-            .map(|task| task.state),
+            .map(|failure| failure.code),
+        Some(FailureCode::ApprovalDenied)
+    );
+    assert_ne!(
+        refused.task.as_ref().map(|task| task.state),
         Some(TaskState::Completed)
     );
 
+    // asked again, the model says the same; this time the user agrees
+    let frame = harness.newest_frame().await;
+    harness.propose(done(), frame.meta.frame_id, None).await;
+    let asked = harness
+        .until(|snapshot| {
+            snapshot.actions.len() == 2
+                && snapshot
+                    .approvals
+                    .iter()
+                    .any(|approval| approval.decision == ApprovalDecision::Pending)
+        })
+        .await;
+    let pending: Vec<ApprovalId> = asked
+        .approvals
+        .iter()
+        .filter(|approval| approval.decision == ApprovalDecision::Pending)
+        .map(|approval| approval.approval_id)
+        .collect();
+    harness.core.decide(pending[0], true).await;
+    let settled = harness
+        .until(|snapshot| snapshot.actions[1].state.is_terminal())
+        .await;
+    assert_eq!(settled.actions[1].state, ActionState::Succeeded);
+    // the user's word, neither checked against the screen nor merely claimed
+    assert_eq!(
+        settled.actions[1].success_evidence,
+        Some(SuccessEvidence::UserConfirmed {
+            summary: "the lamp is on".to_owned()
+        })
+    );
+    assert_eq!(
+        settled.task.unwrap().state,
+        TaskState::Completed,
+        "the user's agreement is what ends the task"
+    );
+    // saying it is done touches nothing, and neither does agreeing
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0]
+    );
+    let log = harness.log().await;
+    assert_eq!(
+        names(&log)
+            .iter()
+            .filter(|name| **name == "approval_requested")
+            .count(),
+        2,
+        "asked once per claim"
+    );
+    assert_walks_are_legal(&log);
+}
+
+/// Where the policy takes the model's word, a done action ends the task on it.
+#[tokio::test(start_paused = true)]
+async fn where_the_policy_takes_the_models_word_the_task_ends_on_it() {
     let clock = Arc::new(VirtualClock::new());
     let tapped = TappedDesktop::new(clock.clone());
     let config = CoreConfig {
@@ -492,10 +590,14 @@ async fn a_done_action_only_completes_the_task_where_claims_are_accepted() {
         .await;
     let settled = harness.first_action_settled().await;
     assert_eq!(settled.state, ActionState::Succeeded);
-    assert!(matches!(
-        settled.success_evidence,
-        Some(SuccessEvidence::ModelClaimed { .. })
-    ));
+    assert!(
+        matches!(
+            settled.success_evidence,
+            Some(SuccessEvidence::ModelClaimed { .. })
+        ),
+        "and it is recorded as the model's word"
+    );
+    assert!(settled.approval_id.is_none(), "nobody was asked");
     assert_eq!(
         harness
             .core
@@ -505,6 +607,119 @@ async fn a_done_action_only_completes_the_task_where_claims_are_accepted() {
             .as_ref()
             .map(|task| task.state),
         Some(TaskState::Completed)
+    );
+}
+
+/// A completion question is a question. Stop ends it like any other: the claim
+/// is cancelled, not agreed to, and the task is parked for the user (§8.4).
+#[tokio::test(start_paused = true)]
+async fn a_completion_question_ends_with_stop_like_any_other_question() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    harness
+        .propose(
+            ProposedKind::Done {
+                summary: "the lamp is on".to_owned(),
+            },
+            frame.meta.frame_id,
+            None,
+        )
+        .await;
+    harness
+        .until(|snapshot| snapshot.actions[0].state == ActionState::AwaitingApproval)
+        .await;
+
+    harness.core.stop("the user stopped it").await;
+    let stopped = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    assert_eq!(stopped.actions[0].state, ActionState::Cancelled);
+    assert!(stopped.actions[0].success_evidence.is_none());
+    assert_eq!(
+        stopped.task.as_ref().map(|task| task.state),
+        Some(TaskState::PausedByUser)
+    );
+    assert!(
+        stopped
+            .approvals
+            .iter()
+            .all(|approval| approval.decision != ApprovalDecision::Pending),
+        "no question is left open"
+    );
+
+    // an answer that comes after the stop agrees to nothing
+    let approval_id = stopped.approvals[0].approval_id;
+    harness.core.decide(approval_id, true).await;
+    harness.pass_time(100).await;
+    let after = harness.core.snapshot().await;
+    assert_eq!(after.actions[0].state, ActionState::Cancelled);
+    assert_ne!(
+        after.task.as_ref().map(|task| task.state),
+        Some(TaskState::Completed)
+    );
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0]
+    );
+    assert_walks_are_legal(&harness.log().await);
+}
+
+/// An approval that nobody answers goes stale on its own clock, and the action
+/// with it: nothing is approved by waiting (design §8.4).
+#[tokio::test(start_paused = true)]
+async fn an_approval_nobody_answers_expires_on_its_own_clock() {
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    let mut config = CoreConfig::default();
+    config.risk.allow_unknown_risk_in_sandbox = true;
+    let core = Core::new(clock.clone())
+        .desktop(tapped.clone())
+        .probe(Arc::new(skydive_action::NoProbe))
+        .config(config);
+    let mut harness = Harness::launch(core, tapped, clock).await;
+    let frame = harness.start_task("switch the lamp on").await;
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    harness
+        .until(|snapshot| !snapshot.approvals.is_empty())
+        .await;
+
+    harness.pass_time(31_000).await;
+    let expired = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    assert_eq!(expired.actions[0].state, ActionState::Expired);
+    assert_eq!(
+        expired.actions[0]
+            .failure
+            .as_ref()
+            .map(|failure| failure.code),
+        Some(FailureCode::ApprovalExpired)
+    );
+    assert!(matches!(
+        expired.approvals[0].decision_source,
+        Some(DecisionSource::Policy)
+    ));
+    assert!(matches!(
+        expired.approvals[0].decision,
+        ApprovalDecision::Denied
+    ));
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0]
+    );
+    // and it is the user's to ask again, not the core's to assume
+    harness
+        .core
+        .decide(expired.approvals[0].approval_id, true)
+        .await;
+    harness.pass_time(100).await;
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0]
     );
 }
 

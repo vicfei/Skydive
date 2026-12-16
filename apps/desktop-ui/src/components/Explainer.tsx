@@ -59,7 +59,7 @@ const PROMISES = [
   },
   {
     title: 'Dispatched is not succeeded',
-    text: 'An action is Succeeded only when a later frame shows the effect. “I’m done” from the model is a claim, and the log keeps it as one. Audio and screen capture never stop for an action, a model, or a slow disk.',
+    text: 'An action is Succeeded only when a later frame shows the effect. “I’m done” from the model is a claim too: the core puts it to you as a question, and the task ends when you agree, or when you stop it. Audio and screen capture never stop for an action, a model, or a slow disk.',
   },
 ];
 

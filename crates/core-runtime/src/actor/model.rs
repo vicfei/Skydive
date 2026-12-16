@@ -351,6 +351,12 @@ impl CoreActor {
             return;
         }
         let summary = kind.summary();
+        // The model's word that the task is done is a claim. Where the policy
+        // does not take it (design §5.7), it is a question to the user (§8.4).
+        let confirmation = match (&kind, self.config.accept_model_claimed_success) {
+            (ActionKind::Done { summary }, false) => Some(summary.clone()),
+            _ => None,
+        };
         let ttl_ms = proposal
             .proposed_expiry_ms
             .unwrap_or(self.config.action_ttl_ms)
@@ -436,7 +442,10 @@ impl CoreActor {
             self.commit(sink);
             return;
         }
-        if classification.needs_approval {
+        if classification.needs_approval || confirmation.is_some() {
+            let summary = confirmation.as_ref().map_or(summary, |claim| {
+                format!("The agent says the task is done: {claim}")
+            });
             let approval_id = ApprovalId::new();
             let approval = Approval {
                 approval_id,
@@ -448,7 +457,13 @@ impl CoreActor {
                 model_epoch: self.session.model_epoch,
                 summary,
                 requested_mono_ns: now,
-                expires_mono_ns: now.saturating_add(Self::ms(self.config.approval_ttl_ms)),
+                // A completion confirmation waits for the user: nothing is held while
+                // it does, and nothing it refers to is used for anything else.
+                expires_mono_ns: if confirmation.is_some() {
+                    u64::MAX
+                } else {
+                    now.saturating_add(Self::ms(self.config.approval_ttl_ms))
+                },
                 decision: ApprovalDecision::Pending,
                 decided_mono_ns: None,
                 decision_source: None,
@@ -466,10 +481,12 @@ impl CoreActor {
                 },
             );
             let _ = self.transition(action_id, Transition::NeedApproval, &mut sink);
-            self.schedule_ms(
-                TimerEvent::ApprovalExpiry { approval_id },
-                self.config.approval_ttl_ms,
-            );
+            if confirmation.is_none() {
+                self.schedule_ms(
+                    TimerEvent::ApprovalExpiry { approval_id },
+                    self.config.approval_ttl_ms,
+                );
+            }
             self.push_action(action_id);
             self.commit(sink);
             self.set_task_state(TaskState::WaitingForApproval);

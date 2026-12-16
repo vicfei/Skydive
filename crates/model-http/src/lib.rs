@@ -11,8 +11,8 @@
 //! Like the scripted model, this one says one thing at a time and waits for
 //! the core's word before the next. It is never asked because a frame arrived:
 //! only when it is its turn, and on a frame captured after the core was done
-//! with what it said before. Once it has said the task is done and the core
-//! has left the task open, it waits for the user.
+//! with what it said before. Its word that the task is done is put to the user
+//! as a question; when the user does not agree, it is told so and asked again.
 
 mod image;
 mod transport;
@@ -82,6 +82,8 @@ struct InFlight {
     what: String,
     /// The model said the task is done.
     done: bool,
+    /// What the user answered when asked about it, once they have.
+    decided: Option<bool>,
 }
 
 #[derive(Default)]
@@ -96,10 +98,6 @@ struct State {
     /// The model is not asked before this, after a bad answer.
     not_before: Option<Instant>,
     bad_answers: u32,
-    /// The model said the task is done and the core did not end the task:
-    /// what happens next is the user's to say, and asking again can only
-    /// cost an answer that says the same.
-    awaiting_user: bool,
 }
 
 /// What the adapter asks for once it has looked at what it has.
@@ -164,7 +162,7 @@ impl HttpModel {
         let Some(task) = state.task.clone() else {
             return Turn::Wait(None);
         };
-        if state.awaiting_user || state.in_flight.is_some() || !state.unseen {
+        if state.in_flight.is_some() || !state.unseen {
             return Turn::Wait(None);
         }
         if state
@@ -215,6 +213,7 @@ impl HttpModel {
                     action_id: None,
                     what,
                     done,
+                    decided: None,
                 });
                 Some(Ok(ModelOutput::Proposal(proposal)))
             }
@@ -277,11 +276,9 @@ impl ModelAdapter for HttpModel {
             state.history.clear();
         }
         state.task = Some(task.clone());
-        // whatever was with the core is void, the screen has to be looked at
-        // again, and a user who speaks again has not agreed that the task is done
+        // whatever was with the core is void, and the screen has to be looked at again
         state.in_flight = None;
         state.unseen = false;
-        state.awaiting_user = false;
         drop(state);
         self.changed();
         Ok(())
@@ -330,19 +327,38 @@ impl ModelAdapter for HttpModel {
                     look_again(&mut state);
                 }
             }
+            // the question about a suggestion was answered; what became of it follows
+            Feedback::Decision { action_id, allow } => {
+                if let Some(in_flight) = state
+                    .in_flight
+                    .as_mut()
+                    .filter(|in_flight| in_flight.action_id == Some(*action_id))
+                {
+                    in_flight.decided = Some(*allow);
+                }
+            }
             Feedback::ActionState { action_id, to, .. } if to.is_terminal() => {
                 if let Some(in_flight) = state
                     .in_flight
                     .take_if(|in_flight| in_flight.action_id == Some(*action_id))
                 {
-                    note = Some(format!("You {}: {to}.", in_flight.what));
-                    if in_flight.done && state.task.is_some() {
-                        note = Some(format!(
-                            "You {}: {to}. The task is still open: the user has not said it is done.",
+                    note = Some(match (in_flight.done, in_flight.decided) {
+                        // the model said the task is done, and the user was asked
+                        (true, Some(true)) => format!(
+                            "You {}: the user agrees that the task is done.",
                             in_flight.what
-                        ));
-                        state.awaiting_user = true;
-                    }
+                        ),
+                        (true, Some(false)) => format!(
+                            "You {}: the user does not agree that the task is done. Look at the screen again and keep going.",
+                            in_flight.what
+                        ),
+                        (_, Some(false)) if *to == ActionState::Expired => format!(
+                            "You {}: nobody answered in time, so it was not approved.",
+                            in_flight.what
+                        ),
+                        (_, Some(false)) => format!("You {}: the user refused.", in_flight.what),
+                        _ => format!("You {}: {to}.", in_flight.what),
+                    });
                     look_again(&mut state);
                 }
             }

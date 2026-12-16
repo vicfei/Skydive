@@ -593,7 +593,7 @@ pub enum ExpectedEffect {
     ModelValidationRequired,
 }
 
-/// What justified calling an action successful. The two kinds are never mixed (design §5.7).
+/// What justified calling an action successful. The kinds are never mixed (design §5.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SuccessEvidence {
@@ -606,6 +606,9 @@ pub enum SuccessEvidence {
         frame_id: Option<FrameId>,
         summary: String,
     },
+    /// The model said the task was done, and the user agreed. Recorded as the
+    /// user's word: neither checked against the screen nor merely claimed.
+    UserConfirmed { summary: String },
 }
 
 /// Why an action got the risk it got.

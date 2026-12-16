@@ -37,7 +37,9 @@ export function stageText(snap: Snapshot, live: SimAction | null): { tone: 'info
       case 'validated':
         return { tone: 'agent', text: 'The core checks it: connection, epoch, generation, basis, risk.' };
       case 'awaiting_approval':
-        return { tone: 'warn', text: 'Medium risk. The core asks you, and waits. It never assumes.' };
+        return live.verb === 'Say'
+          ? { tone: 'warn', text: 'The model says the task is done. The core puts that to you, and waits: it never assumes.' }
+          : { tone: 'warn', text: 'Medium risk. The core asks you, and waits. It never assumes.' };
       case 'ready':
         return { tone: 'agent', text: 'Validated. The core is writing the audit record before it issues a permit.' };
       case 'dispatching':
@@ -50,11 +52,14 @@ export function stageText(snap: Snapshot, live: SimAction | null): { tone: 'info
         break;
     }
   }
+  if (snap.taskPhase === 'completed') {
+    return { tone: 'ok', text: 'Complete. You agreed that the task was done, and that is what ended it.' };
+  }
   if (snap.task && !snap.running) {
     return { tone: 'user', text: 'Paused. The gate is closed and the generation has moved on; anything still proposed is void.' };
   }
   if (snap.stepsLeft === 0) {
-    return { tone: 'ok', text: 'The model has nothing left to propose. The task stays open: saying it is done is only a claim.' };
+    return { tone: 'info', text: 'The model has nothing new to propose. It looks at the screen, and says again that the task is done.' };
   }
   if (snap.task) {
     return { tone: 'info', text: 'Watching. Frames keep arriving; the model is deciding what to propose next.' };

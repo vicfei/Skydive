@@ -234,7 +234,8 @@ button.chip:hover:not(:disabled),
   white-space: nowrap;
 }
 
-.ph-succeeded {
+.ph-succeeded,
+.ph-task-completed {
   color: var(--green);
   border-color: rgba(61, 240, 160, 0.4);
   background: rgba(61, 240, 160, 0.08);
@@ -434,6 +435,13 @@ button.chip:hover:not(:disabled),
   color: #1a1200;
 }
 
+/* the filled buttons keep their fill under the pointer: their text is dark */
+.btn.allow:hover:not(:disabled) {
+  border-color: #ffd98f;
+  background: linear-gradient(180deg, #ffd166, #ffc03a);
+  color: #1a1200;
+}
+
 .btn.deny {
   border-color: rgba(255, 84, 112, 0.5);
   background: rgba(255, 84, 112, 0.07);
@@ -455,6 +463,11 @@ button.chip:hover:not(:disabled),
   color: #04222b;
 }
 
+.btn.primary:hover {
+  background: linear-gradient(180deg, #7deeff, #46d2f0);
+  color: #04222b;
+}
+
 /* approval */
 
 .approval {
@@ -473,6 +486,25 @@ button.chip:hover:not(:disabled),
 .approval-text b {
   color: var(--amber);
   font-weight: 600;
+}
+
+/* the other question the core asks: is the task done? */
+
+.pill.yours {
+  color: var(--cyan);
+  border-color: rgba(56, 225, 255, 0.45);
+  background: rgba(56, 225, 255, 0.08);
+}
+
+.approval.completion {
+  border-color: rgba(56, 225, 255, 0.5);
+  box-shadow:
+    0 0 0 1px rgba(56, 225, 255, 0.1),
+    0 10px 30px rgba(56, 225, 255, 0.08);
+}
+
+.approval.completion .approval-text b {
+  color: var(--cyan);
 }
 
 .approval-sub {
@@ -766,6 +798,30 @@ button.chip:hover:not(:disabled),
   font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* a finished task: a green tag at the top of the screen, the result left in view */
+.screen.done .capture i {
+  background: var(--green);
+}
+
+.veil.done {
+  inset: 2.5% 0 auto;
+  gap: 1px;
+  padding: 6px 14px;
+  border-color: rgba(61, 240, 160, 0.4);
+  background: rgba(7, 14, 16, 0.82);
+}
+
+.veil.done .veil-title {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  color: var(--green);
+}
+
+.veil.done .veil-sub {
+  font-size: 11px;
+  color: #b9e9cf;
 }
 
 .playback {

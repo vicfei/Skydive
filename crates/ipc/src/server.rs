@@ -275,7 +275,8 @@ async fn approval_request(
         approval_id: approval.approval_id.to_string(),
         action_id: approval.action_id.to_string(),
         risk: action.risk.as_str().to_owned(),
-        summary: action.kind.summary(),
+        // what the core asked about, in its words: for a claim of being done, the claim
+        summary: approval.summary.clone(),
         target: target_of(action),
         requested_mono_ns: approval.requested_mono_ns,
         expires_mono_ns: approval.expires_mono_ns,

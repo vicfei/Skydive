@@ -60,6 +60,12 @@ pub enum Feedback {
     TaskState {
         state: TaskState,
     },
+    /// The user answered the question about an action. What became of the
+    /// action follows.
+    Decision {
+        action_id: ActionId,
+        allow: bool,
+    },
     /// The user stopped the agent.
     Stopped {
         reason: String,
@@ -105,6 +111,12 @@ impl Feedback {
             CoreEvent::TaskStateChanged { state, .. } => {
                 Some(Feedback::TaskState { state: *state })
             }
+            CoreEvent::ApprovalDecided {
+                action_id, allow, ..
+            } => Some(Feedback::Decision {
+                action_id: *action_id,
+                allow: *allow,
+            }),
             CoreEvent::StopRequested { reason } => Some(Feedback::Stopped {
                 reason: reason.clone(),
             }),

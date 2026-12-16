@@ -5,7 +5,7 @@
 **An open, real-time desktop-agent runtime. The model only proposes actions; a small core decides, dispatches and records every one, so you can always stop it, take over, and replay exactly what happened.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Design: v0.2.2](https://img.shields.io/badge/design-v0.2.2-blue.svg)](docs/architecture/design.md)
+[![Design: v0.2.3](https://img.shields.io/badge/design-v0.2.3-blue.svg)](docs/architecture/design.md)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#status)
 [![First platform: Linux X11](https://img.shields.io/badge/platform-Linux%20X11%20first-2F3437?logo=linux&logoColor=white)](#roadmap)
 
@@ -70,10 +70,10 @@ One rule never bends: the UI and the model server never call the desktop directl
 
 | | |
 |---|---|
-| Design | **v0.2.2**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
-| Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
+| Design | **v0.2.3**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
+| Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI. **The core asks before it ends a task**: when the model says the task is done, that is put to the user as a question, and the task ends only when they agree or when they stop it |
 | Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. **One adapter is written for a real model**, behind any OpenAI-compatible chat API; it is tested against a local stand-in and has not been pointed at a real endpoint yet. Local-model adapters are next |
-| Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed in a browser |
+| Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over, the three gates and the question "is the task done?" can be watched and replayed in a browser |
 | Runs on a real desktop | Not yet (P1) |
 | Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
 
@@ -93,7 +93,7 @@ Nine tests run in about half a second on a paused clock. Each one is a promise f
 
 **Open <https://vicfei.github.io/Skydive/>.** Nothing to install.
 
-The same promises, as something to play with. [`apps/desktop-ui`](apps/desktop-ui) runs a small TypeScript model of the core: a scripted model proposes, the core permits, a virtual desktop changes, and every event lands in a log beside it. Press Stop whenever you like, or queue one to land at a chosen gate and see what the core does with it. The page says on its face that it is a simulation, and its model is tested against the same promises (`npm test`). Only a build whose tests pass is published.
+The same promises, as something to play with. [`apps/desktop-ui`](apps/desktop-ui) runs a small TypeScript model of the core: a scripted model proposes, the core permits, a virtual desktop changes, and every event lands in a log beside it. Press Stop whenever you like, or queue one to land at a chosen gate and see what the core does with it. And when the model says the task is done, the core asks you whether you agree: say no and the model goes back to the screen, and the task ends only when you say yes, or when you stop it. The page says on its face that it is a simulation, and its model is tested against the same promises (`npm test`). Only a build whose tests pass is published.
 
 [![The interactive page: a proposal waiting for approval, with the loop under the screen and the event log beside it](docs/images/desktop-ui.jpg)](https://vicfei.github.io/Skydive/)
 
@@ -118,7 +118,7 @@ export SKYDIVE_MODEL=your-vision-model                   # or OPENAI_MODEL
 cargo run -p skydive-model-http --example virtual_task
 ```
 
-The screen is still the virtual one, so nothing on your desktop is captured or clicked. The model, the HTTP and the core are real. This has been run against a local stand-in endpoint only; a run against a real one has not been made yet.
+The screen is still the virtual one, so nothing on your desktop is captured or clicked. The model, the HTTP and the core are real. The core asks two kinds of question along the way, may the model type and is the task done; the example answers yes to both, and says so each time. This has been run against a local stand-in endpoint only; a run against a real one has not been made yet.
 
 ## Roadmap
 
@@ -147,7 +147,7 @@ Facts about OpenAI Skydive below are taken from OpenAI's public material as of 2
 
 ## Design document
 
-- **[Architecture, data model and detailed design, v0.2.2 (English)](docs/architecture/design.md)**, the current source of truth
+- **[Architecture, data model and detailed design, v0.2.3 (English)](docs/architecture/design.md)**, the current source of truth
 - [Original design, v0.1.0 (Chinese)](docs/architecture/design.zh-CN.md), archived exactly as reviewed and superseded by the English edition
 - [What changed and why](docs/architecture/design.md#appendix-d-changelog), appendix D of the design
 

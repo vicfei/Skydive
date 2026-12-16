@@ -44,14 +44,6 @@ async fn until(
     }
 }
 
-/// Lets virtual time pass, a millisecond at a time, so that timers fire.
-async fn pass_time(ms: u64) {
-    for _ in 0..ms {
-        tokio::task::yield_now().await;
-        tokio::time::advance(Duration::from_millis(1)).await;
-    }
-}
-
 /// The virtual desktop's two widgets and its focus, as a semantic probe knows them.
 fn probe() -> Arc<StaticProbe> {
     let control = |role: &str, name: &str| ControlInfo {
@@ -203,11 +195,10 @@ async fn a_model_behind_a_chat_api_carries_a_task_from_start_to_finish() {
     core.shutdown().await;
 }
 
-/// Under the default policy a model's word that it is done does not end a
-/// task. The model is then not asked again, whatever the screen does: asked,
-/// it would only say the same again, and the next word is the user's.
+/// The model's word that the task is done is put to the user (design §5.7, §8.4).
+/// A no sends the model back to the screen, told so; a yes ends the task.
 #[tokio::test(start_paused = true)]
-async fn a_model_that_said_it_is_done_waits_for_the_user() {
+async fn the_users_answer_to_the_models_word_decides_the_task() {
     let clock = Arc::new(VirtualClock::new());
     let desktop = Arc::new(VirtualDesktop::new(SessionId::new(), clock.clone()));
     let core = Core::new(clock.clone())
@@ -217,6 +208,7 @@ async fn a_model_that_said_it_is_done_waits_for_the_user() {
         .expect("the core starts");
     let transport = Scripted::new([
         Ok(CLICK.to_owned()),
+        Ok(TYPE.to_owned()),
         Ok(DONE.to_owned()),
         Ok(DONE.to_owned()),
     ]);
@@ -232,63 +224,78 @@ async fn a_model_that_said_it_is_done_waits_for_the_user() {
         adapter,
     ));
 
-    core.start_task("switch the lamp on").await;
+    // The user allows typing, does not agree the first time the model says it
+    // is done, and agrees the second time.
+    let mut events = core.subscribe_events();
+    let answering = core.clone();
+    let user = tokio::spawn(async move {
+        let mut disagreements = 0;
+        while let Ok(envelope) = events.recv().await {
+            if let CoreEvent::ApprovalRequested {
+                approval_id,
+                action_id,
+            } = envelope.payload
+            {
+                let about_being_done = answering.snapshot().await.actions.iter().any(|action| {
+                    action.action_id == action_id && matches!(action.kind, ActionKind::Done { .. })
+                });
+                let allow = if about_being_done {
+                    disagreements += 1;
+                    disagreements > 1
+                } else {
+                    true
+                };
+                answering.decide(approval_id, allow).await;
+            }
+        }
+    });
+    core.start_task("switch the lamp on, then type hello").await;
+
     let settled = until(&core, |snapshot| {
-        snapshot.actions.len() == 2
+        snapshot.actions.len() == 4
             && snapshot
                 .actions
                 .iter()
                 .all(|action| action.state.is_terminal())
-    })
-    .await;
-    assert_eq!(settled.actions[1].state, ActionState::Observed);
-    assert_ne!(
-        settled.task.as_ref().map(|task| task.state),
-        Some(TaskState::Completed)
-    );
-
-    // three seconds of the screen being polled: not one more request
-    pass_time(3_000).await;
-    assert_eq!(
-        transport.asked(),
-        2,
-        "the model said it is done; it is not asked again"
-    );
-    let (text, _) = shown(&transport.request(1));
-    assert!(
-        text.contains("You click left at (250, 400): succeeded."),
-        "{text}"
-    );
-
-    // the user stops, thinks, and says to go on: the model is asked again, and told what it said
-    core.stop("not done yet").await;
-    pass_time(100).await;
-    core.resume().await;
-    let settled = until(&core, |snapshot| {
-        snapshot.actions.len() == 3
             && snapshot
-                .actions
-                .iter()
-                .all(|action| action.state.is_terminal())
+                .task
+                .as_ref()
+                .is_some_and(|task| task.completion.is_some())
     })
     .await;
-    assert_eq!(transport.asked(), 3);
-    let (text, _) = shown(&transport.request(2));
-    assert!(
-        text.contains("You say the task is done: observed. The task is still open: the user has not said it is done."),
-        "{text}"
-    );
-    assert!(
-        text.contains("The user stopped you: not done yet."),
-        "{text}"
-    );
-    pass_time(1_000).await;
+    user.abort();
+
     assert_eq!(
-        transport.asked(),
-        3,
-        "it said the same again, and waits again"
+        settled
+            .actions
+            .iter()
+            .map(|action| action.state)
+            .collect::<Vec<_>>(),
+        vec![
+            ActionState::Succeeded,
+            ActionState::Succeeded,
+            ActionState::Rejected,
+            ActionState::Succeeded
+        ]
     );
-    assert_eq!(settled.open_ledger_entries, 0);
+    assert_eq!(
+        settled.actions[3].success_evidence,
+        Some(SuccessEvidence::UserConfirmed {
+            summary: "The lamp is on and it says hello.".to_owned()
+        })
+    );
+    assert!(desktop.widgets()[0].toggled);
+    assert_eq!(desktop.typed_text(), "hello");
+
+    // asked once per turn: the click, the typing, the first claim, and again after the no
+    assert_eq!(transport.asked(), 4);
+    let (text, _) = shown(&transport.request(3));
+    assert!(
+        text.contains(
+            "You say the task is done: the user does not agree that the task is done. Look at the screen again and keep going."
+        ),
+        "{text}"
+    );
     core.shutdown().await;
 }
 

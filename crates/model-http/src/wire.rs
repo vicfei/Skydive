@@ -97,6 +97,7 @@ Rules:
 - Do not repeat an action that was refused or that failed. Look at the screenshot again and find another way, or answer with kind \"wait\" if the screen needs time to change.
 - Typed text goes to whatever has keyboard focus in the screenshot. Look at what has focus before you type, and never type into a field that may be a password or a secure prompt.
 - When the task is complete, or cannot be completed, answer with kind \"done\" and say in \"summary\" what was achieved.
+- When you say the task is done, the user is asked whether they agree. If WHAT HAPPENED SO FAR says they do not, look at the screen again and keep going. Do not simply say it is done again.
 
 The JSON object:
 {\"rationale\": \"<one short sentence>\", \"action\": <one of the actions below>, \"expected_effect\": <one of the effects below, or null>}

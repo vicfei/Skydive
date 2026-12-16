@@ -411,13 +411,33 @@ impl CoreActor {
                 ActionKind::Done { summary } => Some(summary.clone()),
                 _ => None,
             });
-        // The model's own claim counts as success only where the policy says so.
-        let claimed = done.is_some() && self.config.accept_model_claimed_success;
-        let evidence = SuccessEvidence::ModelClaimed {
-            model_epoch: self.session.model_epoch,
-            frame_id: self.latest_frame.as_ref().map(|meta| meta.frame_id),
-            summary: done.unwrap_or_default(),
+        // Who says the task is done decides what the evidence is (design §5.7):
+        // the policy that takes the model's word, or the user, without whose
+        // Allow a done action does not get here under the default policy (§8.4).
+        let evidence = match (&done, self.config.accept_model_claimed_success) {
+            (Some(summary), true) => Some(SuccessEvidence::ModelClaimed {
+                model_epoch: self.session.model_epoch,
+                frame_id: self.latest_frame.as_ref().map(|meta| meta.frame_id),
+                summary: summary.clone(),
+            }),
+            (Some(summary), false) => {
+                let by_the_user = self
+                    .actions
+                    .get(&action_id)
+                    .and_then(|action| action.approval_id)
+                    .and_then(|approval_id| self.approvals.get(&approval_id))
+                    .is_some_and(|approval| {
+                        approval.decision == ApprovalDecision::Allowed
+                            && approval.decision_source == Some(DecisionSource::User)
+                    });
+                by_the_user.then(|| SuccessEvidence::UserConfirmed {
+                    summary: summary.clone(),
+                })
+            }
+            // nothing else that touches nothing is a success
+            (None, _) => None,
         };
+        let succeeded = evidence.is_some();
         let mut sink = Vec::new();
         let mut recorded = false;
         if self
@@ -431,7 +451,7 @@ impl CoreActor {
                     frame_id: self.latest_frame.as_ref().map(|meta| meta.frame_id),
                 },
             );
-            let step = if claimed {
+            let step = if succeeded {
                 Transition::RecordEvidence
             } else {
                 Transition::MarkObserved
@@ -439,7 +459,7 @@ impl CoreActor {
             recorded = self.transition(action_id, step, &mut sink).is_ok();
         }
         if recorded {
-            if claimed {
+            if let Some(evidence) = evidence {
                 if let Some(action) = self.actions.get_mut(&action_id) {
                     action.success_evidence = Some(evidence.clone());
                 }
@@ -556,9 +576,12 @@ impl CoreActor {
         }) {
             return Some(basis.clone());
         }
+        // Strictly before the OS calls began. A frame from that instant or later
+        // is not a "before": on a paused clock the action's own after-dispatch
+        // frame is taken in the same moment, and it already shows the effect.
         self.recent_frames
             .iter()
-            .filter(|frame| frame.meta.captured_mono_ns <= started_at)
+            .filter(|frame| frame.meta.captured_mono_ns < started_at)
             .max_by_key(|frame| frame.meta.captured_mono_ns)
             .cloned()
     }
@@ -566,9 +589,14 @@ impl CoreActor {
     pub(super) fn on_timer(&mut self, timer: TimerEvent) {
         match timer {
             TimerEvent::ActionExpiry { action_id } => {
+                // An action waiting for the user's answer is not expired by its own clock:
+                // the approval's is the one that runs (design §8.4), and it starts again after the answer.
                 let expired = self.actions.get(&action_id).is_some_and(|action| {
                     !action.state.is_terminal()
-                        && action.state != ActionState::Dispatching
+                        && !matches!(
+                            action.state,
+                            ActionState::Dispatching | ActionState::AwaitingApproval
+                        )
                         && self.now() >= action.preconditions.expires_at_mono_ns
                 });
                 if expired {

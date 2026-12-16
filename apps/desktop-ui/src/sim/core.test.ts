@@ -1,7 +1,8 @@
 /**
  * The page's model is held to the same promises as the core it models: no
  * permit, no dispatch; Stop voids what has no permit and turns back a late
- * permit; an action past its last gate read runs through and is recorded.
+ * permit; an action past its last gate read runs through and is recorded; the
+ * model's word that the task is done is a question to the user.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -23,6 +24,14 @@ function until(core: SimCore, done: (snap: Snapshot) => boolean, limitMs = 20000
 
 const everythingSettled = (snap: Snapshot) => snap.actions.length > 0 && snap.actions.every((action) => TERMINAL.has(action.phase));
 const asking = (snap: Snapshot) => snap.approval !== null;
+const completed = (snap: Snapshot) => snap.taskPhase === 'completed';
+/** Runs the task up to its typing question, and allows it. */
+function pastTyping(core: SimCore): Snapshot {
+  core.startTask();
+  const typing = until(core, asking);
+  core.decide(typing.approval!.id, true);
+  return until(core, (snap) => snap.actions.length === 4 && asking(snap));
+}
 
 /** The event names the Rust core writes (`CoreEvent::type_name`). */
 const CORE_VOCABULARY = new Set([
@@ -90,25 +99,48 @@ function checkLog(snap: Snapshot) {
 }
 
 describe('the model of the core', () => {
-  it('runs the plan and checks each effect itself', () => {
+  it('runs the plan, checks each effect itself, and asks before it ends the task', () => {
     const core = new SimCore();
     core.startTask();
     const waiting = until(core, asking);
     expect(waiting.lampOn).toBe(true);
     expect(waiting.typed).toBe('');
+    expect(waiting.approval).toMatchObject({ kind: 'action', risk: 'Medium' });
     core.decide(waiting.approval!.id, true);
-    const done = until(core, (snap) => snap.stepsLeft === 0 && everythingSettled(snap));
-    expect(done.actions.map((action) => action.phase)).toEqual(['succeeded', 'succeeded', 'observed', 'observed']);
-    expect(done.typed).toBe('hello');
-    expect(done.actions[0].evidence).toMatch(/^MachineChecked/);
-    expect(done.actions[1].evidence).toMatch(/^MachineChecked/);
-    // "done" is the model's word, and the log keeps it as one
-    expect(done.actions[3].evidence).toMatch(/claim/);
-    expect(done.taskPhase).toBe('observing');
+    const asked = until(core, (snap) => snap.actions.length === 4 && asking(snap));
+    expect(asked.actions.map((action) => action.phase)).toEqual(['succeeded', 'succeeded', 'observed', 'awaiting_approval']);
+    expect(asked.typed).toBe('hello');
+    expect(asked.actions[0].evidence).toMatch(/^MachineChecked/);
+    expect(asked.actions[1].evidence).toMatch(/^MachineChecked/);
+    // the model's word that the task is done is put to the user, in the model's words
+    expect(asked.approval).toMatchObject({ kind: 'completion', id: asked.actions[3].id });
+    expect(asked.approval!.claim).toContain('the lamp is on');
+    expect(asked.taskPhase).toBe('waiting_for_approval');
+
+    // it does not go stale, and nothing is touched while it waits
+    run(core, 600_000);
+    const still = core.snapshot();
+    expect(still.actions[3].phase).toBe('awaiting_approval');
+    expect(still.actions[3].started).toBe(false);
+    expect(still.taskPhase).toBe('waiting_for_approval');
+
+    // the user agrees: that, and only that, is what ends the task
+    core.decide(still.approval!.id, true);
+    const done = until(core, completed);
+    expect(done.actions.map((action) => action.phase)).toEqual(['succeeded', 'succeeded', 'observed', 'succeeded']);
+    expect(done.actions[3].evidence).toMatch(/^UserConfirmed/);
+    expect(done).toMatchObject({ running: false, gateOpen: false });
     for (const metric of ['model_decision', 'proposal_to_dispatch', 'audit', 'permit_to_l2'] as const) {
       expect(done.latencies[metric].length, metric).toBe(SCRIPT.length);
     }
-    checkLog(done);
+    // a complete task is neither stopped nor resumed into more work
+    core.stop();
+    core.resume();
+    run(core, 120_000);
+    const later = core.snapshot();
+    expect(later).toMatchObject({ taskPhase: 'completed', running: false, generation: done.generation });
+    expect(later.actions).toHaveLength(4);
+    checkLog(later);
   });
 
   it('never types without an approval, however long it waits', () => {
@@ -129,10 +161,54 @@ describe('the model of the core', () => {
     core.startTask();
     const waiting = until(core, asking);
     core.decide(waiting.approval!.id, false);
-    const done = until(core, (snap) => snap.stepsLeft === 0 && everythingSettled(snap));
-    expect(done.typed).toBe('');
-    expect(done.actions.map((action) => action.phase)).toEqual(['succeeded', 'rejected', 'observed', 'observed']);
-    expect(done.actions[1]).toMatchObject({ failure: 'ApprovalDenied', started: false });
+    // refused the typing, the model waits, then says the task is done
+    const asked = until(core, (snap) => snap.actions.length === 4 && asking(snap));
+    expect(asked.typed).toBe('');
+    expect(asked.actions.map((action) => action.phase)).toEqual(['succeeded', 'rejected', 'observed', 'awaiting_approval']);
+    expect(asked.actions[1]).toMatchObject({ failure: 'ApprovalDenied', started: false });
+    checkLog(asked);
+  });
+
+  it('sends the model back when the user says the task is not done', () => {
+    const core = new SimCore();
+    const asked = pastTyping(core);
+    expect(asked.approval!.kind).toBe('completion');
+    core.decide(asked.approval!.id, false);
+
+    // the model looks again, and says the same: asked again, as often as the user says no
+    const again = until(core, (snap) => snap.actions.length === 5 && asking(snap));
+    expect(again.actions[3]).toMatchObject({ phase: 'rejected', failure: 'ApprovalDenied', started: false });
+    expect(again.actions[4]).toMatchObject({ phase: 'awaiting_approval', verb: 'Say' });
+    expect(again.approval).toMatchObject({ kind: 'completion', id: again.actions[4].id });
+    expect(again).toMatchObject({ taskPhase: 'waiting_for_approval', lampOn: true, typed: 'hello' });
+    checkLog(again);
+
+    core.decide(again.approval!.id, true);
+    const done = until(core, completed);
+    expect(done.actions[4].phase).toBe('succeeded');
+    checkLog(done);
+  });
+
+  it('ends a completion question with Stop, like any other question', () => {
+    const core = new SimCore();
+    pastTyping(core);
+    core.stop();
+    const stopped = core.snapshot();
+    expect(stopped.approval).toBeNull();
+    expect(stopped.actions[3]).toMatchObject({ phase: 'cancelled', failure: 'GateClosed', started: false, interrupted: null });
+    expect(stopped).toMatchObject({ taskPhase: 'paused_by_user', running: false, gateOpen: false });
+    // the task is not done just because the model said so
+    expect(stopped.taskPhase).not.toBe('completed');
+    checkLog(stopped);
+
+    // resumed, the model says it again; agreed, the task ends
+    core.resume();
+    const resumed = until(core, asking);
+    expect(resumed.actions).toHaveLength(5);
+    expect(resumed.approval).toMatchObject({ kind: 'completion', id: resumed.actions[4].id });
+    core.decide(resumed.approval!.id, true);
+    const done = until(core, completed);
+    expect(done.actions[4]).toMatchObject({ phase: 'succeeded', generation: 2 });
     checkLog(done);
   });
 

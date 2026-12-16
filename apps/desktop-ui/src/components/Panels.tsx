@@ -64,7 +64,7 @@ export function Controls({
         <button className="btn ghost" onClick={onTakeover} disabled={!snap.running} title="The same as moving the mouse or typing">
           Take over
         </button>
-        <button className="btn go" onClick={onResume} disabled={snap.running || !snap.task}>
+        <button className="btn go" onClick={onResume} disabled={snap.running || !snap.task || snap.taskPhase === 'completed'}>
           Resume
         </button>
         <button className="btn run" onClick={onRun}>
@@ -78,24 +78,46 @@ export function Controls({
 export function ApprovalCard({ snap, onDecide }: { snap: Snapshot; onDecide: (id: number, allow: boolean) => void }) {
   const waiting = snap.approval;
   if (!waiting) return null;
+  // Two questions reach the user: may the model do this, and, when the model
+  // says the task is done, does the user agree.
+  const completion = waiting.kind === 'completion';
   return (
-    <section className="panel approval">
+    <section className={`panel approval${completion ? ' completion' : ''}`}>
       <header className="panel-head">
-        <span>Approval needed</span>
-        <span className="pill risk">{waiting.risk} risk</span>
+        <span>{completion ? 'Is the task done?' : 'Approval needed'}</span>
+        {completion ? <span className="pill yours">your call</span> : <span className="pill risk">{waiting.risk} risk</span>}
       </header>
-      <p className="approval-text">
-        The model wants to <b>{waiting.label}</b>.
-      </p>
-      <p className="approval-sub">The policy will not dispatch this without you, however long it waits.</p>
-      <div className="row">
-        <button className="btn allow" onClick={() => onDecide(waiting.id, true)}>
-          Allow once
-        </button>
-        <button className="btn deny" onClick={() => onDecide(waiting.id, false)}>
-          Deny
-        </button>
-      </div>
+      {completion ? (
+        <>
+          <p className="approval-text">
+            The model says the task is done: <b>{waiting.claim}</b>.
+          </p>
+          <p className="approval-sub">A model’s word is a claim. The task ends when you agree, or when you stop it. This question does not go stale.</p>
+          <div className="row">
+            <button className="btn allow" onClick={() => onDecide(waiting.id, true)}>
+              It’s done
+            </button>
+            <button className="btn deny" onClick={() => onDecide(waiting.id, false)}>
+              Not done
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="approval-text">
+            The model wants to <b>{waiting.label}</b>.
+          </p>
+          <p className="approval-sub">Nothing is dispatched without you. If nobody answers, the question expires: nothing is approved by waiting.</p>
+          <div className="row">
+            <button className="btn allow" onClick={() => onDecide(waiting.id, true)}>
+              Allow once
+            </button>
+            <button className="btn deny" onClick={() => onDecide(waiting.id, false)}>
+              Deny
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -213,14 +235,21 @@ export function verdictOf(action: SimAction | null, snap: Snapshot): { title: st
   const id = `a${action.id}`;
   switch (action.phase) {
     case 'succeeded':
-      return action.interrupted
+      if (action.interrupted) {
+        return {
+          title: 'Past the point of no return',
+          text: `The OS calls had already begun when you ${action.interrupted === 'stop' ? 'stopped' : 'took over'}, so ${id} ran through, was checked against a frame, and is recorded as Succeeded. The session is paused; nothing else goes out.`,
+        };
+      }
+      // the task-ending kind of success rests on the user's word, not on a frame
+      return action.verb === 'Say'
         ? {
-            title: 'Past the point of no return',
-            text: `The OS calls had already begun when you ${action.interrupted === 'stop' ? 'stopped' : 'took over'}, so ${id} ran through, was checked against a frame, and is recorded as Succeeded. The session is paused; nothing else goes out.`,
+            title: 'Done, on your word',
+            text: `The model said the task was done and you agreed. That is recorded as ${action.evidence}: a human decision, neither checked against the screen nor merely claimed.`,
           }
         : {
             title: 'Succeeded, with evidence',
-            text: `The click ran and a later frame showed the lamp had changed. The core checked that itself; the model's word was not needed.`,
+            text: `${id} ran, and a later frame showed the effect the model said to expect (${action.evidence}). The core checked that itself; the model's word was not needed.`,
           };
     case 'failed':
       return {
@@ -233,20 +262,20 @@ export function verdictOf(action: SimAction | null, snap: Snapshot): { title: st
         text: `${id} had no permit. The same step that closed the gate and advanced the generation voided it. Nothing reached the desktop.`,
       };
     case 'rejected':
-      return {
-        title: 'Denied, and that is final',
-        text: `You refused ${id}. The core records the decision, and the model moves on to its next step.`,
-      };
-    case 'observed':
       return action.verb === 'Say'
         ? {
-            title: 'A claim, not evidence',
-            text: `The model says the task is done. The core records the claim as Observed and leaves the task open, because nobody checked it.`,
+            title: 'Not done, you said',
+            text: `You did not agree that the task is done. The model looks at the screen again; if it has nothing new, it says the same, and you are asked again. Or stop the task.`,
           }
         : {
-            title: 'Observed, nothing to check',
-            text: `${id} touched nothing. It still walked through observation, so the log shows it was looked at.`,
+            title: 'Denied, and that is final',
+            text: `You refused ${id}. The core records the decision, and the model moves on to its next step.`,
           };
+    case 'observed':
+      return {
+        title: 'Observed, nothing to check',
+        text: `${id} touched nothing. It still walked through observation, so the log shows it was looked at.`,
+      };
     default:
       return null;
   }

@@ -253,8 +253,17 @@ impl CoreActor {
             self.transition(action_id, Transition::Reject, &mut sink)
                 .is_ok()
         };
+        let now = self.now();
         if moved {
-            if !allow {
+            if allow {
+                // The action's clock starts again with the user's answer: it was
+                // waiting for them, not for a permit.
+                if let Some(action) = self.actions.get_mut(&action_id) {
+                    action.preconditions.expires_at_mono_ns =
+                        now.saturating_add(Self::ms(self.config.action_ttl_ms));
+                    action.updated_mono_ns = now;
+                }
+            } else {
                 self.fail(action_id, ActionFailure::new(FailureCode::ApprovalDenied));
             }
             self.push_action(action_id);
@@ -264,6 +273,10 @@ impl CoreActor {
             if allow {
                 self.ready_queue.push_back(action_id);
                 self.set_task_state(TaskState::Planning);
+                self.schedule_ms(
+                    TimerEvent::ActionExpiry { action_id },
+                    self.config.action_ttl_ms,
+                );
             } else {
                 self.set_task_state(TaskState::Observing);
             }

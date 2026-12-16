@@ -59,9 +59,13 @@ export function Screen({
 }) {
   const { lampOn, typed } = snap;
   const caretX = 210 + typed.length * 5.4;
-  const status = !snap.running && snap.task ? 'paused' : `lamp ${lampOn ? 'on' : 'off'} · message "${typed}"`;
+  // a finished task leaves the screen still; only a stopped one is held
+  const done = snap.taskPhase === 'completed' && !snap.running;
+  const held = !snap.running && snap.task !== null && !done;
+  const what = `lamp ${lampOn ? 'on' : 'off'} · message "${typed}"`;
+  const status = held ? 'paused' : done ? 'complete' : what;
   return (
-    <figure className={`screen ${snap.running ? 'live' : 'held'}`}>
+    <figure className={`screen ${snap.running ? 'live' : done ? 'done' : 'held'}`}>
       <div className="screen-head">
         <span className="traffic">
           <i />
@@ -71,7 +75,13 @@ export function Screen({
         <span className="screen-title">demo-app · what the agent sees</span>
         <span className="capture">
           <i />
-          {snap.running ? `capturing · 10 fps · frame ${snap.frames}` : snap.task ? 'capture paused' : 'capture idle'}
+          {snap.running
+            ? `capturing · 10 fps · frame ${snap.frames}`
+            : done
+              ? 'capture stopped · task complete'
+              : snap.task
+                ? 'capture paused'
+                : 'capture idle'}
         </span>
       </div>
 
@@ -130,7 +140,7 @@ export function Screen({
           </text>
 
           {/* paused: the screen dims, but what the agent was aiming at stays legible */}
-          {!snap.running && snap.task && <rect x={8} y={8} width={W - 16} height={H - 16} rx={7} fill="url(#veil-stripes)" />}
+          {held && <rect x={8} y={8} width={W - 16} height={H - 16} rx={7} fill="url(#veil-stripes)" />}
 
           {/* where the agent is looking */}
           {live && <Target action={live} />}
@@ -139,12 +149,19 @@ export function Screen({
           {snap.running && <rect className="scan" x={8} y={-14} width={W - 16} height={14} fill="url(#scan)" />}
         </svg>
 
-        {!snap.running && snap.task && (
+        {held && (
           <div className="veil">
             <span className="veil-title">{snap.pausedBy === 'takeover' ? 'You took over' : 'Paused by you'}</span>
             <span className="veil-sub">
               gate closed · generation {snap.generation} · nothing new can be dispatched
             </span>
+          </div>
+        )}
+        {/* complete: a tag over the title bar, so the result stays in view */}
+        {done && (
+          <div className="veil done" role="status">
+            <span className="veil-title">Complete</span>
+            <span className="veil-sub">you agreed that the task was done · nothing more will be proposed</span>
           </div>
         )}
 
