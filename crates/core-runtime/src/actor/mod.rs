@@ -77,6 +77,8 @@ enum RestoreTarget {
 #[derive(Debug, Clone)]
 pub struct TaskOut {
     pub task_id: TaskId,
+    /// The task this one continues after a stop or a take-over, if any.
+    pub supersedes_task_id: Option<TaskId>,
     pub generation: Generation,
     pub model_epoch: ModelEpoch,
     pub user_intent: String,

@@ -72,7 +72,7 @@ One rule never bends: the UI and the model server never call the desktop directl
 |---|---|
 | Design | **v0.2.2**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
-| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. Real cloud and local adapters are next |
+| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. **One adapter is written for a real model**, behind any OpenAI-compatible chat API; it is tested against a local stand-in and has not been pointed at a real endpoint yet. Local-model adapters are next |
 | Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed in a browser |
 | Runs on a real desktop | Not yet (P1) |
 | Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
@@ -105,13 +105,28 @@ npm install
 npm run dev
 ```
 
+### Point it at a real model
+
+`crates/model-http` is an adapter for any OpenAI-compatible chat API with vision: each suggestion is one request, carrying the task, what became of the suggestions before it, and the newest frame as a JPEG. The answer is read strictly into one proposal, and the core decides everything else, exactly as with the scripted model.
+
+The same loop runs against a real endpoint from a checkout:
+
+```sh
+export SKYDIVE_MODEL_BASE_URL=https://your-endpoint/v1   # or OPENAI_BASE_URL
+export SKYDIVE_MODEL_API_KEY=...                         # or OPENAI_API_KEY
+export SKYDIVE_MODEL=your-vision-model                   # or OPENAI_MODEL
+cargo run -p skydive-model-http --example virtual_task
+```
+
+The screen is still the virtual one, so nothing on your desktop is captured or clicked. The model, the HTTP and the core are real. This has been run against a local stand-in endpoint only; a run against a real one has not been made yet.
+
 ## Roadmap
 
 | Phase | What lands | Gate: what must be true to leave the phase |
 |---|---|---|
 | **P0 · Virtual core** ✅ | IDs, event envelope, action state machine, scripted model, virtual desktop, SQLite event log, crash recovery, deterministic replay | Eight gate tests pass, among them: Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states. **Met on 2026-12-16; the tests run in CI on every change** |
 | **P1 · Real desktop (Linux X11)** | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and process isolation |
-| **P2 · Continuous media + cloud model** 🔧 | **Started 2026-12-16**: audio ring buffer, bounded frame mailbox with keyframe scheduling and a frame-age limit, model gateway with a scripted adapter, one socket per role for peers in other processes. Next: cloud and local adapters, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
+| **P2 · Continuous media + cloud model** 🔧 | **Started 2026-12-16**: audio ring buffer, bounded frame mailbox with keyframe scheduling and a frame-age limit, model gateway with a scripted adapter and one for an OpenAI-compatible chat API, one socket per role for peers in other processes. Next: a run against a real endpoint, local adapters, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
 | **P3 · Local model** | Python model server, optional background GUI planner | Same test set comparable with the cloud route |
 | **P4+** | Incremental actions and safe preparation · performance and soak testing · macOS and Windows | |
 

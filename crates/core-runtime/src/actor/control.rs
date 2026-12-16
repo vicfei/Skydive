@@ -61,6 +61,7 @@ impl CoreActor {
         // the model learns about the task, and a keyframe tells it what the screen looks like now
         let _ = self.tasks_out.send(TaskOut {
             task_id: task.task_id,
+            supersedes_task_id: task.supersedes_task_id,
             generation: task.generation,
             model_epoch: self.session.model_epoch,
             user_intent: text,
@@ -193,6 +194,7 @@ impl CoreActor {
         self.gate.set_task(Some(task.task_id));
         let out = TaskOut {
             task_id: task.task_id,
+            supersedes_task_id: task.supersedes_task_id,
             generation: task.generation,
             model_epoch: self.session.model_epoch,
             user_intent: task.user_intent.clone(),

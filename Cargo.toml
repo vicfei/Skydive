@@ -9,6 +9,7 @@ members = [
     "crates/desktop-api",
     "crates/media-pipeline",
     "crates/model-gateway",
+    "crates/model-http",
     "crates/replay",
     "crates/core-runtime",
 ]

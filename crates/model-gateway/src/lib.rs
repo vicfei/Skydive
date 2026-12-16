@@ -18,6 +18,9 @@ pub mod scripted;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskView {
     pub task_id: TaskId,
+    /// The task this one continues after a stop or a take-over, if any: the
+    /// same intention, started over, and what happened before it still happened.
+    pub supersedes_task_id: Option<TaskId>,
     pub generation: Generation,
     pub model_epoch: ModelEpoch,
     pub user_intent: String,
@@ -290,6 +293,7 @@ pub async fn run_with(
                 newest_sent = None;
                 let view = TaskView {
                     task_id: task.task_id,
+                    supersedes_task_id: task.supersedes_task_id,
                     generation: task.generation,
                     model_epoch: task.model_epoch,
                     user_intent: task.user_intent,

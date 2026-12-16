@@ -454,11 +454,12 @@ async fn forward_to_model(peer: &mut Peer, session_id: &str, event: &EventEnvelo
     peer.send(&batch).await.is_ok()
 }
 
-/// What a model is told about what became of its suggestions, and nothing more.
+/// What a model is told: the task it is given, and what became of its suggestions. Nothing more.
 fn is_feedback(payload: &CoreEvent) -> bool {
     matches!(
         payload,
-        CoreEvent::ProposalRejected { .. }
+        CoreEvent::TaskCreated { .. }
+            | CoreEvent::ProposalRejected { .. }
             | CoreEvent::ActionStateChanged { .. }
             | CoreEvent::TaskStateChanged { .. }
             | CoreEvent::StopRequested { .. }

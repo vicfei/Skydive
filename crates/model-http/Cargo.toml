@@ -1,0 +1,33 @@
+[package]
+name = "skydive-model-http"
+description = "A model behind an OpenAI-compatible chat API: frames in, proposals out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-gateway = { path = "../model-gateway" }
+skydive-protocol = { path = "../core-protocol" }
+tokio.workspace = true
+async-trait = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+base64 = "0.22"
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+skydive-core = { path = "../core-runtime" }
+skydive-desktop = { path = "../desktop-api" }
+skydive-action = { path = "../action-engine" }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server"] }
+http-body-util = "0.1"
+bytes.workspace = true
+
+[lints]
+workspace = true
