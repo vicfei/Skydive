@@ -19,6 +19,12 @@ impl CoreActor {
                 self.decide(approval_id, allow);
             }
             ControlCommand::Shutdown => self.begin_shutdown(),
+            ControlCommand::ProtocolViolation { role, detail } => {
+                self.emit(CoreEvent::ErrorRaised {
+                    code: format!("protocol_violation: {role}: {detail}"),
+                    severity: Severity::Error,
+                });
+            }
         }
     }
 

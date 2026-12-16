@@ -58,6 +58,23 @@ impl CoreActor {
                     self.on_gateway_closed(&reason);
                 }
             }
+            ModelEvent::ProtocolViolation {
+                connection_id,
+                detail,
+            } => {
+                // whoever it was, a model peer that sent what a model may not goes on record
+                self.emit(CoreEvent::ErrorRaised {
+                    code: format!("protocol_violation: model: {detail}"),
+                    severity: Severity::Error,
+                });
+                let is_current = self
+                    .model_connection
+                    .as_ref()
+                    .is_some_and(|current| current.connection_id == connection_id);
+                if is_current {
+                    self.on_gateway_closed("protocol violation");
+                }
+            }
             ModelEvent::GatewayClosed { reason } => self.on_gateway_closed(&reason),
         }
     }

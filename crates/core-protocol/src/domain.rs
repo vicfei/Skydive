@@ -260,6 +260,11 @@ impl NormCoord {
         Ok(Self(value))
     }
 
+    /// The coordinate as a model names it: so many thousandths of the way across.
+    pub fn value(self) -> u16 {
+        self.0
+    }
+
     /// The centre of this coordinate in a `len` pixel extent.
     pub fn to_pixels(self, len: u32) -> u32 {
         ((u32::from(self.0) * len + 500) / 1000).min(len.saturating_sub(1))

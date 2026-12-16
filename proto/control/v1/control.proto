@@ -41,6 +41,29 @@ message WaitProposal { uint64 duration_ms = 1; }
 message LabelProposal { string text = 1; ProposalTarget target = 2; }
 message DoneProposal { string summary = 1; }
 
+// ---------- what the model expects to see afterwards ----------
+
+message Region { uint32 x = 1; uint32 y = 2; uint32 w = 3; uint32 h = 4; }
+
+message TextPresent {
+  optional Region region = 1;  // nowhere in particular when unset
+  string text = 2;
+}
+
+// What the model expects once the action has run, so that the core can check
+// it instead of taking the model's word (design §5.7). Without one, the
+// action can be Observed but never Succeeded.
+message ExpectedEffect {
+  oneof kind {
+    Region region_changed = 1;
+    bool window_changed = 2;
+    string focus_changed = 3;    // the focus expected afterwards
+    TextPresent text_present = 4;
+    bool no_unexpected_change = 5;
+    bool model_validation_required = 6;
+  }
+}
+
 // Carries no session, task, generation or epoch: the core binds those.
 message ProposedAction {
   string proposal_id = 1;
@@ -61,6 +84,7 @@ message ProposedAction {
   optional string rationale_summary = 22;
   optional uint64 proposed_expiry_ms = 23;
   optional string model_risk_hint = 24;
+  optional ExpectedEffect expected_effect = 25;
 }
 
 message ModelOutputBatch {

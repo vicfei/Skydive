@@ -31,6 +31,13 @@ pub enum ControlCommand {
     /// End the session: close the gate, put back every piece of input state the
     /// agent changed, persist what is left and stop.
     Shutdown,
+    /// A peer on one of the core's sockets sent what its role may not send
+    /// (design §12.3). The socket's server closed the connection; the core
+    /// puts the violation on record.
+    ProtocolViolation {
+        role: String,
+        detail: String,
+    },
 }
 
 /// Facts from the model side. Every one carries the connection it arrived on.
@@ -60,6 +67,13 @@ pub enum ModelEvent {
     Disconnected {
         connection_id: ConnectionId,
         reason: String,
+    },
+    /// The model connection sent what a model may not send, or nothing it
+    /// should have (design §12.3). The socket's server closed the connection;
+    /// the core puts the violation on record and treats the model as gone.
+    ProtocolViolation {
+        connection_id: ConnectionId,
+        detail: String,
     },
     /// The gateway itself is gone, whichever connection it was serving.
     GatewayClosed { reason: String },

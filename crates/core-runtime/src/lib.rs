@@ -187,10 +187,19 @@ impl Core {
             recovery.open_ledger.clone(),
             next_seq,
         );
-        let actor = tokio::spawn(actor.run(ingress));
+        let (stopped, stopped_signal) = watch::channel(false);
+        let actor = tokio::spawn({
+            let signal = StopSignal(stopped);
+            async move {
+                // held until the actor is done, however it is done
+                let _signal = signal;
+                actor.run(ingress).await;
+            }
+        });
 
         Ok(CoreHandle {
             ingress: ingress_handle,
+            stopped: stopped_signal,
             stimulus: capture,
             gate,
             storage,
@@ -207,6 +216,16 @@ impl Core {
     }
 }
 
+/// Says the core stopped when it is dropped, which is when the actor's task
+/// ends, whether it returned or was aborted.
+struct StopSignal(watch::Sender<bool>);
+
+impl Drop for StopSignal {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
 /// The one handle to a running core. Clone it freely; it holds no state of its own.
 #[derive(Clone)]
 pub struct CoreHandle {
@@ -216,6 +235,7 @@ pub struct CoreHandle {
     storage: StorageHandle,
     session_id: SessionId,
     events: broadcast::Sender<Arc<EventEnvelope>>,
+    stopped: watch::Receiver<bool>,
     telemetry: Arc<Telemetry>,
     recovery: Arc<RecoveryReport>,
     frames: Arc<Mutex<Option<MailboxReceiver<FrameOut>>>>,
@@ -229,6 +249,14 @@ pub struct CoreHandle {
 impl CoreHandle {
     pub fn session_id(&self) -> SessionId {
         self.session_id
+    }
+
+    /// Returns once the core has stopped, however it stopped: at the end of a
+    /// clean shutdown, or the way a crash ends it. What serves on the core's
+    /// behalf ends its sockets then, and nothing has to watch it.
+    pub async fn stopped(&self) {
+        let mut stopped = self.stopped.clone();
+        let _ = stopped.wait_for(|stopped| *stopped).await;
     }
 
     /// What recovery found when this core started.
@@ -339,6 +367,20 @@ impl CoreHandle {
 
     pub async fn resume(&self) {
         let _ = self.ingress.control().send(ControlCommand::Resume).await;
+    }
+
+    /// Puts a protocol violation on record: a peer on one of the core's
+    /// sockets sent what its role may not send (design §12.3). Whoever serves
+    /// that socket has already closed the connection.
+    pub async fn report_violation(&self, role: &str, detail: impl Into<String>) {
+        let _ = self
+            .ingress
+            .control()
+            .send(ControlCommand::ProtocolViolation {
+                role: role.to_owned(),
+                detail: detail.into(),
+            })
+            .await;
     }
 
     /// Answers an approval request. Nothing is ever approved by default.

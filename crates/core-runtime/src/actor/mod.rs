@@ -679,10 +679,9 @@ impl CoreActor {
         let action_id = pending.action_id;
         match result {
             Ok(()) => {
-                // the transaction is durable: now its events exist for everyone
-                for event in &pending.prefix_events {
-                    self.publish(event);
-                }
+                // the transaction is durable. Its own events were held until now,
+                // because until now they might have been withdrawn; what came
+                // before it was published when it happened, and is not again
                 for event in &pending.own_events {
                     self.publish(event);
                 }

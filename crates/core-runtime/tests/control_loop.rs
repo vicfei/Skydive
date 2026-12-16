@@ -8,6 +8,7 @@ use skydive_core::{Core, CoreConfig, CrashPoint, ExecutorConfig};
 use skydive_desktop::DesktopBackend;
 use skydive_protocol::*;
 use std::sync::Arc;
+use tokio::sync::broadcast::error::TryRecvError;
 
 /// An action that has passed L2 runs through a Stop: its releases are owed to the desktop.
 #[tokio::test(start_paused = true)]
@@ -295,6 +296,49 @@ async fn a_clean_stop_leaves_nothing_held_and_ends_the_log() {
     assert_eq!(opened, restored, "every entry that was opened is closed");
     assert_eq!(harness.dispatches().len(), 3);
     assert_walks_are_legal(&log);
+}
+
+/// The event stream a UI subscribes to (§3) is the log as it happens: every
+/// event the log has, in its order, and none of them twice. A dispatch writes
+/// what was not yet persisted next to its permit (§11.3); storage's answer to
+/// that transaction must not publish those events a second time.
+#[tokio::test(start_paused = true)]
+async fn a_live_subscriber_sees_the_log_each_event_once() {
+    let clock = Arc::new(VirtualClock::new());
+    let mut harness = Harness::start(clock).await;
+    let mut live = harness.core.subscribe_events();
+    let frame = harness.start_task("switch the lamp on").await;
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    harness.first_action_settled().await;
+
+    let log = harness.log().await;
+    let mut published = Vec::new();
+    loop {
+        match live.try_recv() {
+            Ok(event) => published.push(event.event_seq.0),
+            Err(TryRecvError::Empty) => break,
+            Err(error) => panic!("the live stream was cut short: {error}"),
+        }
+    }
+    let first = *published.first().expect("the core published something");
+    let written: Vec<u64> = log
+        .iter()
+        .map(|event| event.event_seq.0)
+        // what the log had before anyone was listening is not the stream's to repeat
+        .filter(|seq| *seq >= first)
+        .collect();
+    assert!(
+        names(&log).contains(&"dispatch_permit_issued"),
+        "the action went through the pre-dispatch transaction: {:?}",
+        names(&log)
+    );
+    assert_eq!(
+        published, written,
+        "the live stream and the log are the same events, each once"
+    );
 }
 
 /// I12: when events would be lost because storage is down, the loss becomes a
