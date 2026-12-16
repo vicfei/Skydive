@@ -883,6 +883,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "skydive-ipc"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "prost",
+ "serde_json",
+ "skydive-action",
+ "skydive-core",
+ "skydive-desktop",
+ "skydive-protocol",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "skydive-media"
 version = "0.1.0"
 dependencies = [

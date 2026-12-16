@@ -2196,12 +2196,15 @@ The message is shared, the permissions are not. The core enforces a role whiteli
 | Message | UI role | Model role | Executor role |
 |---|---|---|---|
 | `Hello`, `CapabilityReport`, `Heartbeat`, `Error` | send and receive | send and receive | send and receive |
-| `StartTask`, `CancelTask` | send | never | never |
+| `StartTask`, `CancelTask`, `ResumeTask` | send | never | never |
 | `ModelOutputBatch` | never | send | never |
 | `ApprovalRequest` | receive | never | never |
 | `ApprovalDecision` | send | **never** | never |
 | `ActionDecision` | receive | never | receive |
 | `StateSnapshot` | receive | never | receive |
+| `EventBatch` | receive | receive | never |
+
+A model's `EventBatch` holds only how its own suggestions fared (§6.1): proposal verdicts, the states of the actions and the task, Stop, take-over and epoch changes. The rest of the log is the UI's and the record's.
 
 A message from a role not allowed to send it is a protocol violation: the connection is closed and an `ErrorRaised` event is logged. The whitelist is part of the protocol crate from P0, so that the fake model already exercises it.
 
@@ -3340,6 +3343,11 @@ v0.2.2 closes a gap that the gateway made visible: the scripted model typed into
 - **§5.4, §5.5, the frame scheduler.** A scheduler sits in front of the bounded mailbox and decides what the model is shown. A frame is a keyframe when it was captured as one, or when the window, the focus or the screen configuration is not what the model was last shown; the first frame after a start or a reconnect is one. Keyframes are never held to a frame rate. Ordinary periodic frames are held to `max_model_fps`, which is itself bounded by the model's `max_video_fps`; a frame captured because something happened carries news and is not throttled. What is held back is counted as `frames_skipped`. The frame is still a frame to the core: an action waiting on a `BeforeActionDispatch` capture is not held back with it.
 - **§5.6, frame age, enforced.** An ordinary frame older than `max_frame_age_ms` is not sent, at the handover from the core and once more at the gateway, which is the last moment before the model. A late keyframe is sent, flagged as delayed, raises `keyframe_delayed` and is counted. The age of every frame sent is a metric, `frame_age_at_send`.
 - **§6, the gateway's order.** The gateway reads what the model says before it shows it anything more, so a proposal never waits behind a frame. A model slow to take frames would otherwise make its own words late.
+- **§12.1, §12.2, the sockets.** They exist, and the loop runs over them: one Unix socket per role in a directory only the same user may enter, each for its owner alone. The kernel names the peer at accept; the role is the socket's. A connection begins with a `Hello` for that role in this protocol version. A peer that sends what its role may not, or a frame the protocol does not allow, is closed, and the core's record holds `protocol_violation: <role>: …`. When the core stops, however it stops, each connection delivers what the core said last and closes, and the socket files go with it.
+- **§12.3, `ResumeTask` and `EventBatch` in the table.** Both were in the envelope and not in the whitelist. `ResumeTask` is the user's to send. An `EventBatch` goes to the UI, and to a model for its own feedback only (§6.1).
+- **§12.3, the expected effect on the wire.** `ProposedAction` carries `expected_effect`, the `ExpectedEffect` of §7. Without it a model on a socket could only ever be `Observed`, because what counts as success is the model's own declaration.
+- **§12.3, the approval question.** `ApprovalRequest.target` says where the action will go: a point or an element, the window, and the control that must have focus for text and keys. `prior_side_effects` says whether the task already changed something, which is what a user needs to know to decide.
+- **§3, the live event stream, a fix.** A dispatch writes what was not yet persisted next to its permit (§11.3), and when storage acknowledged that transaction those events were published a second time. A subscriber saw part of the timeline twice. The stream is the log as it happens, each event once; a test holds the two side by side.
 
 ### v0.2.1 (2026-12-16)
 

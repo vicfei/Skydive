@@ -72,7 +72,7 @@ One rule never bends: the UI and the model server never call the desktop directl
 |---|---|
 | Design | **v0.2.2**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
-| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. Real cloud and local adapters, and IPC between processes, are next |
+| Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. Real cloud and local adapters are next |
 | Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed in a browser |
 | Runs on a real desktop | Not yet (P1) |
 | Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
@@ -111,7 +111,7 @@ npm run dev
 |---|---|---|
 | **P0 · Virtual core** ✅ | IDs, event envelope, action state machine, scripted model, virtual desktop, SQLite event log, crash recovery, deterministic replay | Eight gate tests pass, among them: Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states. **Met on 2026-12-16; the tests run in CI on every change** |
 | **P1 · Real desktop (Linux X11)** | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and process isolation |
-| **P2 · Continuous media + cloud model** 🔧 | **Started 2026-12-16**: audio ring buffer, bounded frame mailbox, model gateway with a scripted adapter. Next: keyframe scheduling, cloud and local adapters, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
+| **P2 · Continuous media + cloud model** 🔧 | **Started 2026-12-16**: audio ring buffer, bounded frame mailbox with keyframe scheduling and a frame-age limit, model gateway with a scripted adapter, one socket per role for peers in other processes. Next: cloud and local adapters, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
 | **P3 · Local model** | Python model server, optional background GUI planner | Same test set comparable with the cloud route |
 | **P4+** | Incremental actions and safe preparation · performance and soak testing · macOS and Windows | |
 
