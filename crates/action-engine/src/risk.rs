@@ -24,7 +24,18 @@ pub struct ControlInfo {
 /// time or return `None`; the caller applies the timeout (design §16.2).
 #[async_trait::async_trait]
 pub trait SemanticProbe: Send + Sync {
+    /// What is under this point in this window.
     async fn hit_test(&self, window: &WindowSnapshot, point: (u32, u32)) -> Option<ControlInfo>;
+
+    /// What has keyboard focus in this window.
+    ///
+    /// Typed text and keys go to whatever has focus, so for them no point can
+    /// be asked about: the evidence has to come from here (design §7.9). `None`
+    /// means no evidence, and the risk stays `Unknown`.
+    async fn focused_control(&self, window: &WindowSnapshot) -> Option<ControlInfo> {
+        let _ = window;
+        None
+    }
 
     fn provider_name(&self) -> &'static str;
 }
@@ -46,7 +57,10 @@ impl SemanticProbe for NoProbe {
 /// A probe with fixed answers for tests and virtual desktops.
 pub struct StaticProbe {
     pub provider: &'static str,
+    /// What is under a region of the window.
     pub controls: Vec<(skydive_protocol::Region, ControlInfo)>,
+    /// What has focus, by the focus id the window snapshot reports.
+    pub focus: Vec<(String, ControlInfo)>,
 }
 
 #[async_trait::async_trait]
@@ -55,6 +69,14 @@ impl SemanticProbe for StaticProbe {
         self.controls
             .iter()
             .find(|(region, _)| region.contains(point.0, point.1))
+            .map(|(_, info)| info.clone())
+    }
+
+    async fn focused_control(&self, window: &WindowSnapshot) -> Option<ControlInfo> {
+        let focus = window.focus_id.as_deref()?;
+        self.focus
+            .iter()
+            .find(|(id, _)| id == focus)
             .map(|(_, info)| info.clone())
     }
 
@@ -341,6 +363,7 @@ mod tests {
         let probe = StaticProbe {
             provider: "static",
             controls: vec![(Region::new(10, 10, 20, 20), info("Ok"))],
+            focus: vec![("field-a".to_owned(), info("Entry"))],
         };
         assert_eq!(
             probe.hit_test(&window(false), (15, 15)).await.unwrap().name,
@@ -348,5 +371,12 @@ mod tests {
         );
         assert!(probe.hit_test(&window(false), (50, 50)).await.is_none());
         assert!(NoProbe.hit_test(&window(false), (0, 0)).await.is_none());
+        // what has focus is answered by the focus id the window reports, and by nothing else
+        let mut focused = window(false);
+        focused.focus_id = Some("field-a".to_owned());
+        assert_eq!(probe.focused_control(&focused).await.unwrap().name, "Entry");
+        focused.focus_id = Some("field-b".to_owned());
+        assert!(probe.focused_control(&focused).await.is_none());
+        assert!(NoProbe.focused_control(&focused).await.is_none());
     }
 }

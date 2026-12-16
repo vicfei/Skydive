@@ -259,17 +259,22 @@ impl CoreActor {
         };
 
         // independent risk classification, with semantic evidence when there is any (design §7.5)
-        let semantic = match target_pixel(&kind) {
-            Some(point) => {
-                let probe = self
-                    .probe
-                    .hit_test(&basis_frame.meta.window_snapshot, point);
-                match tokio::time::timeout(PROBE_BUDGET, probe).await {
-                    Ok(Some(info)) => Some((info, self.probe.provider_name())),
-                    _ => None,
+        let semantic = {
+            let window = &basis_frame.meta.window_snapshot;
+            let probe = &self.probe;
+            let lookup = async {
+                match target_pixel(&kind) {
+                    // the action aims somewhere: what is under that point?
+                    Some(point) => probe.hit_test(window, point).await,
+                    // text and keys go to whatever has focus: what is that?
+                    None if kind.has_os_side_effect() => probe.focused_control(window).await,
+                    None => None,
                 }
+            };
+            match tokio::time::timeout(PROBE_BUDGET, lookup).await {
+                Ok(Some(info)) => Some((info, self.probe.provider_name())),
+                _ => None,
             }
-            None => None,
         };
         let classification = classify(
             &kind,
@@ -338,7 +343,12 @@ impl CoreActor {
                 basis_source,
                 screen_config_id: context.screen_config_id.clone(),
                 expected_window_id: basis_frame.meta.window_snapshot.window_id,
-                expected_focus_id: None,
+                // text and keys were classified against what had focus then; they may only go there
+                expected_focus_id: if kind.has_os_side_effect() && target_pixel(&kind).is_none() {
+                    basis_frame.meta.window_snapshot.focus_id.clone()
+                } else {
+                    None
+                },
                 max_basis_age_ms: Some(max_age_ms),
                 not_before_mono_ns: now,
                 expires_at_mono_ns: now.saturating_add(Self::ms(ttl_ms)),

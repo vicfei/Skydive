@@ -53,6 +53,7 @@ pub struct TappedDesktop {
     held: [AtomicBool; 2],
     published: watch::Sender<bool>,
     uncontrolled_window: AtomicBool,
+    focus_moved: AtomicBool,
 }
 
 impl TappedDesktop {
@@ -63,6 +64,7 @@ impl TappedDesktop {
             held: [AtomicBool::new(false), AtomicBool::new(false)],
             published,
             uncontrolled_window: AtomicBool::new(false),
+            focus_moved: AtomicBool::new(false),
         })
     }
 
@@ -82,6 +84,11 @@ impl TappedDesktop {
     /// Makes every later frame report a window that is not a controlled test application.
     pub fn mark_uncontrolled(&self) {
         self.uncontrolled_window.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes every later frame report that something else has keyboard focus.
+    pub fn move_focus(&self) {
+        self.focus_moved.store(true, Ordering::SeqCst);
     }
 
     fn flag(&self, what: Hold) -> &AtomicBool {
@@ -111,6 +118,9 @@ impl DesktopBackend for TappedDesktop {
         if self.uncontrolled_window.load(Ordering::SeqCst) {
             frame.meta.window_snapshot.controlled_test_app = false;
             frame.meta.window_snapshot.app_class = Some("some-unknown-app".to_owned());
+        }
+        if self.focus_moved.load(Ordering::SeqCst) {
+            frame.meta.window_snapshot.focus_id = Some("some-other-control".to_owned());
         }
         Ok(frame)
     }
@@ -146,7 +156,40 @@ pub fn probe() -> Arc<StaticProbe> {
             (Region::new(40, 60, 80, 40), control("Toggle lamp")),
             (Region::new(200, 60, 80, 40), control("Send report")),
         ],
+        // nothing says what has focus, so text and keys stay without evidence here
+        focus: vec![],
     })
+}
+
+/// The same probe, plus what has keyboard focus in the virtual desktop: an
+/// entry called Message, or a secure one if `secure` is set.
+pub fn focus_probe(secure: bool) -> Arc<StaticProbe> {
+    Arc::new(StaticProbe {
+        provider: "virtual-accessibility",
+        controls: vec![
+            (
+                Region::new(40, 60, 80, 40),
+                control_info("push_button", "Toggle lamp", false),
+            ),
+            (
+                Region::new(200, 60, 80, 40),
+                control_info("push_button", "Send report", false),
+            ),
+        ],
+        focus: vec![(
+            "test-app-main".to_owned(),
+            control_info("entry", "Message", secure),
+        )],
+    })
+}
+
+fn control_info(role: &str, name: &str, secure_input: bool) -> ControlInfo {
+    ControlInfo {
+        role: role.to_owned(),
+        name: name.to_owned(),
+        states: vec![],
+        secure_input,
+    }
 }
 
 pub fn capabilities() -> ModelCapabilities {

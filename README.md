@@ -5,7 +5,7 @@
 **An open, real-time desktop-agent runtime. The model only proposes actions; a small core decides, dispatches and records every one, so you can always stop it, take over, and replay exactly what happened.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Design: v0.2.1](https://img.shields.io/badge/design-v0.2.1-blue.svg)](docs/architecture/design.md)
+[![Design: v0.2.2](https://img.shields.io/badge/design-v0.2.2-blue.svg)](docs/architecture/design.md)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#status)
 [![First platform: Linux X11](https://img.shields.io/badge/platform-Linux%20X11%20first-2F3437?logo=linux&logoColor=white)](#roadmap)
 
@@ -70,7 +70,7 @@ One rule never bends: the UI and the model server never call the desktop directl
 
 | | |
 |---|---|
-| Design | **v0.2.1**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
+| Design | **v0.2.2**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI |
 | Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. Real cloud and local adapters, and IPC between processes, are next |
 | Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over and the three gates can be watched and replayed in a browser |
@@ -132,7 +132,7 @@ Facts about OpenAI Skydive below are taken from OpenAI's public material as of 2
 
 ## Design document
 
-- **[Architecture, data model and detailed design, v0.2.1 (English)](docs/architecture/design.md)**, the current source of truth
+- **[Architecture, data model and detailed design, v0.2.2 (English)](docs/architecture/design.md)**, the current source of truth
 - [Original design, v0.1.0 (Chinese)](docs/architecture/design.zh-CN.md), archived exactly as reviewed and superseded by the English edition
 - [What changed and why](docs/architecture/design.md#appendix-d-changelog), appendix D of the design
 

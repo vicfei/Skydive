@@ -1,8 +1,8 @@
 //! The whole loop with nobody at the controls: the core, the gateway and the
 //! scripted model, started by one task and left alone.
 
-use skydive_action::{ControlInfo, RiskPolicy, StaticProbe};
-use skydive_core::{Core, CoreConfig, CoreHandle, CoreSnapshot};
+use skydive_action::{ControlInfo, StaticProbe};
+use skydive_core::{Core, CoreHandle, CoreSnapshot};
 use skydive_desktop::VirtualDesktop;
 use skydive_gateway::{run, scripted::ScriptedModel, scripted::Step};
 use skydive_protocol::*;
@@ -55,6 +55,7 @@ fn probe() -> Arc<StaticProbe> {
             ),
             (Region::new(200, 60, 80, 40), control("entry", "Message")),
         ],
+        focus: vec![("test-app-main".to_owned(), control("entry", "Message"))],
     })
 }
 
@@ -62,19 +63,12 @@ fn probe() -> Arc<StaticProbe> {
 async fn a_scripted_model_carries_a_task_from_start_to_finish() {
     let clock = Arc::new(VirtualClock::new());
     let desktop = Arc::new(VirtualDesktop::new(SessionId::new(), clock.clone()));
-    // Typing aims at no control in particular, so the core cannot look it up: in a
-    // controlled test application that is medium risk, which means asking.
-    let config = CoreConfig {
-        risk: RiskPolicy {
-            allow_unknown_risk_in_sandbox: true,
-            ..RiskPolicy::default()
-        },
-        ..CoreConfig::default()
-    };
+    // Typed text goes to whatever has focus. The probe says that is the Message
+    // entry and not a secure field, so on that evidence the core classes it
+    // medium risk under the default policy, which means asking.
     let core = Core::new(clock.clone())
         .desktop(desktop.clone())
         .probe(probe())
-        .config(config)
         .start()
         .expect("the core starts");
     let model = ScriptedModel::new([

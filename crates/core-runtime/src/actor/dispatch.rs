@@ -76,6 +76,19 @@ impl CoreActor {
         let Some(action) = self.actions.get(&action_id).cloned() else {
             return;
         };
+        // The final checks, before any permit exists (design §7.7): text and
+        // keys may only go where they were classified to go. If focus has moved
+        // since, the evidence no longer says what this action would hit.
+        if let Some(expected) = action.preconditions.expected_focus_id.clone() {
+            let focused_now = self
+                .latest_frame
+                .as_ref()
+                .and_then(|meta| meta.window_snapshot.focus_id.clone());
+            if focused_now.as_deref() != Some(expected.as_str()) {
+                self.refuse_before_permit(action_id, "focus moved since the action was classified");
+                return;
+            }
+        }
         let plan = skydive_desktop::plan(&action.kind);
         let touches: BTreeSet<InputStateKind> = plan
             .iter()
@@ -172,6 +185,24 @@ impl CoreActor {
         if self.send_durable(tag).is_err() {
             self.arm_storage_retry();
         }
+    }
+
+    /// An action that cannot be dispatched as it stands, before a permit exists.
+    fn refuse_before_permit(&mut self, action_id: ActionId, detail: &str) {
+        let mut sink = Vec::new();
+        if self
+            .transition(action_id, Transition::Reject, &mut sink)
+            .is_ok()
+        {
+            self.fail(
+                action_id,
+                ActionFailure::with_detail(FailureCode::PreconditionFailed, detail),
+            );
+            self.push_action(action_id);
+            self.set_task_state(TaskState::Observing);
+        }
+        self.commit(sink);
+        self.observations.remove(&action_id);
     }
 
     fn expire_action(&mut self, action_id: ActionId) {

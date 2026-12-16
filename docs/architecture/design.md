@@ -1,7 +1,7 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.1
+> Version: 0.2.2
 > Date: 2026-12-16
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
@@ -1121,7 +1121,7 @@ Default rules:
 | `Scroll` inside an allowed region | `Low` | `ExternalEffect` |
 | `Click` | at least `Low`; `Unknown` without semantic evidence on a window that is not a controlled test application | `ExternalEffect` |
 | `Key` | at least `Low` for allow-listed keys; chords outside the allow-list are `Prohibited` | `ExternalEffect` |
-| `Type` | at least `Medium`; forbidden in secure-input fields | `ExternalEffect` |
+| `Type` | at least `Medium`, on evidence of the focused control (§12.7); forbidden in secure-input fields; `Unknown` without that evidence | `ExternalEffect` |
 | Sending, deleting, submitting, paying, authorising, credentials | `High` or `Prohibited` | `Irreversible` |
 | An action the core cannot interpret | at least `Medium` | `ExternalEffect` |
 
@@ -2272,7 +2272,10 @@ pub trait DesktopBackend: Send + Sync {
 ```rust
 #[async_trait]
 pub trait SemanticProbe: Send + Sync {
+    /// What is under this point in this window.
     async fn hit_test(&self, window: WindowId, point: Point) -> Option<ControlInfo>;
+    /// What has keyboard focus in this window.
+    async fn focused_control(&self, window: WindowId) -> Option<ControlInfo>;
     async fn provider_name(&self) -> &'static str;
 }
 
@@ -2286,6 +2289,8 @@ pub struct ControlInfo {
 ```
 
 `None` means no evidence, and the risk stays `Unknown` (§7.5). The probe is a port with pluggable providers: AT-SPI on Linux, platform accessibility elsewhere, and a handshake interface for the test applications. It is called on the dispatch critical path, so its results are cached per window and invalidated on focus, window or configuration changes.
+
+Typed text and keys go to whatever has focus, so for them there is no point to ask about: the core asks `focused_control` of the basis frame's window, and nothing else. The model cannot name a target for its text, because where the text lands is not for the model to say. What has focus at classification is bound as the action's `expected_focus_id` (§7.4), and the newest frame must still report it before a permit is issued (§7.7, item 6). If focus has moved, the action is refused with `PreconditionFailed` and no permit exists for it.
 
 ### 12.8 Model adapter trait
 
@@ -3324,6 +3329,14 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.2 (2026-12-16)
+
+v0.2.2 closes a gap that the gateway made visible: the scripted model typed into the test application, and the core could only class that as `Unknown`.
+
+- **§12.7, the focused control.** The semantic probe answers about what has keyboard focus as well as about a point. §7.9 required secure-input fields to be refused on semantic evidence, but gave `Type` no way to obtain any: no point belongs to typed text. So every `Type` was `Unknown`, and outside a sandbox that means refused. The core now asks the probe what has focus on the basis frame's window, and classes the text from that.
+- **§7.4, §7.7, the focus precondition.** `expected_focus_id` is bound for `Type` and `Key`, from the same frame the evidence came from, and checked against the newest frame before a permit is issued. Text that would no longer land where it was classed is refused with `PreconditionFailed`.
+- **§7.5, the table.** The `Type` row says where its evidence comes from. The model still cannot name a target for its text.
 
 ### v0.2.1 (2026-12-16)
 
