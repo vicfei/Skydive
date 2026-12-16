@@ -1243,6 +1243,8 @@ The executor checks, in order, before the first OS call:
 
 A failure at any step before L2 means no OS input call is made.
 
+A permit refused at one of the first four steps is reported back to the core, and the action ends `Cancelled` with the reason in its failure code: `GateClosed`, `GenerationStale`, `ModelEpochStale` or `Expired`. A permit is valid for `permit_ttl_ms`, five hundred milliseconds by default, from its issue, and its audit record must be durable before it leaves the core (§11.3). A slow disk can therefore outlive a permit. The refusal is then the right outcome, and it ends the action like any other: an action is never left in `Dispatching` with nothing in flight.
+
 ### 7.8 Dispatch semantics and crash recovery
 
 Desktop input has no transactions and no reliable idempotence. The system commits to:
@@ -1721,7 +1723,7 @@ pub struct DispatchPermit {
 }
 ```
 
-A permit lives only inside the trusted boundary between the core and the executor. It is never sent to the model, and the UI cannot construct one.
+A permit lives only inside the trusted boundary between the core and the executor. It is never sent to the model, and the UI cannot construct one. It is valid from `issued_mono_ns` until `expires_mono_ns`: `permit_ttl_ms`, five hundred milliseconds by default.
 
 ### 9.10 Approval
 
@@ -2760,6 +2762,8 @@ At least:
 - the video send queue keeps building up;
 - user speech and agent speech overlap.
 
+**The clock waits for the disk.** The integration tests run on a paused clock that a test moves a millisecond at a time. A test's wait does not move it while a write is with storage. The disk is real and the clock is not: on a slow one a permit would expire waiting for its own audit record (§7.7), and a test would fail on the runner's speed rather than on the core. A test holds the harness to this with a stalled write.
+
 ## 19. Benchmarks
 
 ### 19.1 Measurement definitions
@@ -3360,11 +3364,13 @@ sequenceDiagram
 
 ### v0.2.3 (2026-12-16)
 
-v0.2.3 closes the open point of v0.2.2: the model says the task is done, and the user can now say whether they agree. Two defects in the approval path that the gateway loop exposed are fixed with it.
+v0.2.3 closes the open point of v0.2.2: the model says the task is done, and the user can now say whether they agree. Three defects that running the loop exposed are fixed with it.
 
 - **§5.7, §8.4, the completion confirmation.** Under the default policy a `Done` is not evidence and not a decision: the core turns it into an `Approval` for the `Done` action, with the model's own summary, and no expiry. Nothing is held while it waits, and the model is asked for nothing else. Allow ends the action `Succeeded` with a third kind of evidence, `UserConfirmed`, and the task `Completed`. Deny ends it `Rejected`, the task stays open, and the model is told that the user does not agree. Stop cancels it like any question. Where `accept_model_claimed_success` is set, the claim ends the task as before.
 - **§7.6, the clock of a waiting action.** An action in `AwaitingApproval` was expired by its own clock, two seconds by default, while the question about it is valid for thirty. A question was therefore unanswerable in practice: the action was gone long before the user got to it, and an answer that did arrive in time had nothing left to allow. The action's clock now starts when the user has answered. An approval that nobody answers still expires on its own clock, and the action with it.
 - **§5.7, the "before" of a check.** When the frame an action was bound to was no longer held, the core took the newest frame up to the instant the OS calls began. On the after-dispatch capture that is the action's own frame, taken in the same instant, and it already shows the effect: a click that worked was ended `Failed`. A "before" is now strictly before the OS calls began; without one, the action is `Observed`.
+- **§7.6, §7.7, a refused permit ends the action.** The executor's last read refuses a permit that has expired, and the core tried to record that as `Expired`, a step the table does not have from `Dispatching`. The step was refused and nothing else happened: the action stayed in `Dispatching` with nothing in flight, the task waited for good, and a later recovery would have called it `Unknown`. Every refusal before L2 now ends the action as `Cancelled`, as the table says, with the reason in the failure code. The gate tests found it on a slow runner, where a permit's audit record outlived the permit.
+- **§18.5, the clock waits for the disk.** The same runner showed that a test's wait could spend a permit's life while its audit record was being written: the clock in the tests is paused, the disk is not. A wait now leaves the clock alone while a write is with storage, and a test holds the harness to it.
 - **§12.8, what a model is told about a decision.** The gateway reports the user's decision on an action to the adapter (`Feedback::Decision`), apart from what became of the action. A model whose claim was refused is told to look at the screen again and keep going, not to say the same thing again; one that was refused an action, or whose question went unanswered, is told which of the two it was.
 - **§13.3, the completion view.** The approval view has a second form for the completion confirmation, without a countdown.
 

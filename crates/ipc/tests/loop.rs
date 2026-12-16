@@ -45,6 +45,13 @@ async fn until(
                 .collect::<Vec<_>>(),
             snapshot.task.as_ref().map(|task| task.state),
         );
+        if snapshot.writes_sent > snapshot.writes_acknowledged {
+            // The disk is real and the clock is not: time stands still while a write is
+            // with storage. Not a yield: parked with nothing else to run, a paused clock
+            // moves on by itself.
+            std::thread::sleep(Duration::from_micros(100));
+            continue;
+        }
         tokio::task::yield_now().await;
         if spent < Duration::from_secs(60) {
             tokio::time::advance(Duration::from_millis(1)).await;

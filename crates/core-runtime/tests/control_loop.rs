@@ -723,6 +723,78 @@ async fn an_approval_nobody_answers_expires_on_its_own_clock() {
     );
 }
 
+/// The executor's last read refuses a permit that expired, like one for a closed
+/// gate. That refusal ends the action: nothing reached the OS, and the record says
+/// so (design §7.6). It must not leave it in `Dispatching`, where nothing is in
+/// flight and recovery would later call it `Unknown`.
+#[tokio::test(start_paused = true)]
+async fn a_permit_that_expires_before_its_last_read_ends_the_action() {
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    let config = CoreConfig {
+        permit_ttl_ms: 20,
+        ..CoreConfig::default()
+    };
+    let mut harness = Harness::launch(
+        Core::new(clock.clone())
+            .desktop(tapped.clone())
+            .probe(probe())
+            .config(config),
+        tapped,
+        clock,
+    )
+    .await;
+    let frame = harness.start_task("switch the lamp on").await;
+    // Every write is slow, as a disk can be, until the permit's audit record is
+    // with storage; then the clock does not wait for it.
+    harness.core.faults().stall_every_write_by_ms(300);
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    harness
+        .until(|snapshot| {
+            snapshot.actions[0].state == ActionState::Dispatching
+                && snapshot.writes_sent > snapshot.writes_acknowledged
+        })
+        .await;
+    harness.pass_time(200).await;
+    let refused = harness
+        .until(|snapshot| snapshot.actions[0].state.is_terminal())
+        .await;
+    harness.core.faults().clear();
+    assert_eq!(refused.actions[0].state, ActionState::Cancelled);
+    assert_eq!(
+        refused.actions[0]
+            .failure
+            .as_ref()
+            .map(|failure| failure.code),
+        Some(FailureCode::Expired)
+    );
+    assert_eq!(
+        harness.dispatches(),
+        [] as [skydive_desktop::DispatchRecord; 0],
+        "nothing reached the desktop"
+    );
+    assert!(harness.desktop.held().is_empty());
+    assert_eq!(refused.open_ledger_entries, 0);
+    let log = harness.log().await;
+    assert!(names(&log).contains(&"permit_refused"));
+    assert!(!names(&log).contains(&"dispatch_started"));
+    assert_walks_are_legal(&log);
+
+    // the task goes on: what follows is a new action, on a new basis
+    let frame = harness.newest_frame().await;
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    let next = harness
+        .until(|snapshot| snapshot.actions.len() == 2 && snapshot.actions[1].state.is_terminal())
+        .await;
+    assert_eq!(next.actions[1].state, ActionState::Succeeded);
+}
+
 /// An action whose basis the gateway inferred is checked against a fresh frame first.
 #[tokio::test(start_paused = true)]
 async fn an_inferred_basis_is_looked_at_again_before_the_permit() {
@@ -896,6 +968,45 @@ async fn an_executor_that_dies_stops_the_core_and_the_session_can_still_be_close
         CoreEvent::SessionStopped
     ));
     assert!(names(&log).contains(&"session_started"));
+}
+
+/// The harness's own promise, on which the tests above rely: a wait does not let
+/// the paused clock outrun the disk. A permit lives for `permit_ttl_ms` from its
+/// issue, and its audit record must be durable before it leaves the core (§11.3).
+/// On a disk slower than the clock, a wait that kept time moving would spend the
+/// permit's life before the executor ever read it.
+#[tokio::test(start_paused = true)]
+async fn a_wait_does_not_let_the_clock_outrun_a_slow_disk() {
+    let clock = Arc::new(VirtualClock::new());
+    let tapped = TappedDesktop::new(clock.clone());
+    let config = CoreConfig {
+        permit_ttl_ms: 50,
+        ..CoreConfig::default()
+    };
+    let mut harness = Harness::launch(
+        Core::new(clock.clone())
+            .desktop(tapped.clone())
+            .probe(probe())
+            .config(config),
+        tapped,
+        clock,
+    )
+    .await;
+    let frame = harness.start_task("switch the lamp on").await;
+    // a tenth of a second of real time for every write, where a permit lives for 50 ms
+    harness.core.faults().stall_every_write_by_ms(100);
+    let (kind, expected) = click(LAMP);
+    harness
+        .propose(kind, frame.meta.frame_id, Some(expected))
+        .await;
+    let settled = harness.first_action_settled().await;
+    harness.core.faults().clear();
+    assert_eq!(
+        settled.state,
+        ActionState::Succeeded,
+        "the permit reached the executor while it was still valid"
+    );
+    assert_eq!(harness.dispatches().len(), 3);
 }
 
 /// A clock for the process that comes after a stop.

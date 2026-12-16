@@ -263,18 +263,19 @@ impl CoreActor {
                     GateRefusal::StaleModelEpoch => FailureCode::ModelEpochStale,
                     GateRefusal::Expired => FailureCode::Expired,
                 };
-                let transition = if refusal == GateRefusal::Expired {
-                    Transition::Expire
-                } else {
-                    Transition::Cancel
-                };
+                // A refusal is for an action in `Dispatching`, and the one way out of
+                // there without an OS call is Cancel (design §7.6): for an expired
+                // permit too, which `Expire` is not a legal step for.
                 self.telemetry.bump(Counter::PermitsRefused);
                 self.emit(CoreEvent::PermitRefused {
                     action_id,
                     reason: detail.clone(),
                 });
                 let mut sink = Vec::new();
-                if self.transition(action_id, transition, &mut sink).is_ok() {
+                if self
+                    .transition(action_id, Transition::Cancel, &mut sink)
+                    .is_ok()
+                {
                     self.fail(action_id, ActionFailure::with_detail(code, detail));
                     self.push_action(action_id);
                     // nothing reached the OS: the entries are settled without a restore

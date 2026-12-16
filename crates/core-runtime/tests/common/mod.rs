@@ -512,8 +512,10 @@ impl Harness {
     /// Waits until the core reports a state the condition accepts.
     ///
     /// Virtual time moves a millisecond at a time, so timers fire and nothing
-    /// has to guess how long to wait. If the condition never holds, the test
-    /// fails with the state the core was actually in.
+    /// has to guess how long to wait. It stands still while a write is with
+    /// storage: the disk is real and the clock is not, and on a slow one an
+    /// action would expire waiting for its own audit record. If the condition
+    /// never holds, the test fails with the state the core was actually in.
     pub async fn until(
         &mut self,
         mut condition: impl FnMut(&CoreSnapshot) -> bool,
@@ -539,6 +541,11 @@ impl Harness {
                 snapshot.gate,
                 snapshot.counters,
             );
+            if snapshot.writes_sent > snapshot.writes_acknowledged {
+                // Not a yield: parked with nothing else to run, a paused clock moves on by itself.
+                std::thread::sleep(Duration::from_micros(100));
+                continue;
+            }
             tokio::task::yield_now().await;
             if spent < VIRTUAL_BUDGET {
                 tokio::time::advance(Duration::from_millis(1)).await;
