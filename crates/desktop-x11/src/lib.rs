@@ -227,13 +227,27 @@ fn check_display<C: std::fmt::Display>(what: C) -> DesktopError {
 }
 
 impl Inner {
-    /// Injects one XTEST event. The reply is not waited for: injection is
-    /// fire-and-forget at the protocol level, and the observable effect is
-    /// read back from the server state when it matters.
+    /// Injects one XTEST event, and waits until the server has handled it. A
+    /// void request is fire-and-forget at the protocol level; the answer to
+    /// the round-trip that follows says the server is done with everything
+    /// this connection sent before it. Without that, dispatch completing (L3)
+    /// would not mean the input happened.
     fn fake(&self, event: u8, detail: u8) -> Result<(), DesktopError> {
         x11rb::protocol::xtest::fake_input(&self.conn, event, detail, 0, 0, 0, 0, 0)
             .map_err(check_display)?;
-        self.conn.flush().map_err(check_display)
+        self.roundtrip()
+    }
+
+    /// Flushes, and waits for the answer to a request of this connection, so
+    /// that everything sent before it has been handled.
+    fn roundtrip(&self) -> Result<(), DesktopError> {
+        self.conn.flush().map_err(check_display)?;
+        self.conn
+            .get_input_focus()
+            .map_err(check_display)?
+            .reply()
+            .map_err(check_display)?;
+        Ok(())
     }
 
     /// Presses or releases a key by its code name.
@@ -289,7 +303,7 @@ impl Inner {
         self.conn
             .warp_pointer(x11rb::NONE, self.root, 0, 0, 0, 0, x, y)
             .map_err(check_display)?;
-        self.conn.flush().map_err(check_display)
+        self.roundtrip()
     }
 
     /// Where the pointer is, in root coordinates.
