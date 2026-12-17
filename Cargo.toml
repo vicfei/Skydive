@@ -7,6 +7,7 @@ members = [
     "crates/action-engine",
     "crates/telemetry",
     "crates/desktop-api",
+    "crates/desktop-x11",
     "crates/media-pipeline",
     "crates/model-gateway",
     "crates/model-http",
@@ -31,6 +32,7 @@ skydive-replay = { path = "crates/replay" }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "io-util", "net", "test-util"] }
 prost = "0.13"
 prost-build = "0.13"
+async-trait = "0.1"
 bytes = "1"
 uuid = { version = "1", features = ["v7", "serde"] }
 serde = { version = "1", features = ["derive"] }

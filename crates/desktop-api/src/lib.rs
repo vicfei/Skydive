@@ -617,7 +617,11 @@ fn paint(pixels: &mut [u8], width: u32, region: &Region, rgba: [u8; 4]) {
     }
 }
 
-fn is_keyframe(cause: CaptureCause) -> bool {
+/// Whether a capture with this cause must be kept and processed as a keyframe.
+///
+/// One rule for every backend, so a frame means the same thing wherever it
+/// came from (design 5.4).
+pub fn is_keyframe(cause: CaptureCause) -> bool {
     matches!(
         cause,
         CaptureCause::TaskStarted

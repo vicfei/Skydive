@@ -1,0 +1,19 @@
+[package]
+name = "skydive-desktop-x11"
+description = "The real desktop backend: screen capture and input on Linux X11"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-protocol = { workspace = true }
+skydive-desktop = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[dev-dependencies]
+tokio = { workspace = true }
+
+[lints]
+workspace = true

@@ -5,7 +5,7 @@
 **An open, real-time desktop-agent runtime. The model only proposes actions; a small core decides, dispatches and records every one, so you can always stop it, take over, and replay exactly what happened.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Design: v0.2.4](https://img.shields.io/badge/design-v0.2.4-blue.svg)](docs/architecture/design.md)
+[![Design: v0.2.5](https://img.shields.io/badge/design-v0.2.5-blue.svg)](docs/architecture/design.md)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#status)
 [![First platform: Linux X11](https://img.shields.io/badge/platform-Linux%20X11%20first-2F3437?logo=linux&logoColor=white)](#roadmap)
 
@@ -70,11 +70,11 @@ One rule never bends: the UI and the model server never call the desktop directl
 
 | | |
 |---|---|
-| Design | **v0.2.4**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
+| Design | **v0.2.5**: architecture, data model, action state machine, storage, threat model, tests and benchmarks |
 | Core | **P0 (virtual core) runs end to end**: a scripted model → the core → a virtual desktop, with a SQLite event log, crash recovery and deterministic replay. The eight P0 gate tests and a property-test suite pass in CI. **The core asks before it ends a task**: when the model says the task is done, that is put to the user as a question, and the task ends only when they agree or when they stop it |
 | Model side | **A model gateway runs the loop**: every adapter sits behind one trait, and a scripted model drives the core without a test harness. **The core's sockets are in place**: a model and a user in other processes run the same loop over Unix sockets, each role on its own socket and allowed only what its role may send. **One adapter is written for a real model**, behind any OpenAI-compatible chat API; it has been run end to end against a local stand-in and once against a real endpoint (DashScope, `qwen3-vl-plus`): four requests, three actions, the task completed on the user's agreement. Local-model adapters are next |
 | Interactive page | **Live at https://vicfei.github.io/Skydive/** ([source](apps/desktop-ui)): a small model of the core, so Stop, take-over, the three gates and the question "is the task done?" can be watched and replayed in a browser |
-| Runs on a real desktop | Not yet (P1) |
+| Runs on a real desktop | **Started 2026-12-17 (P1)**: the X11 backend exists — screen capture, XTEST pointer and keys, and hold-and-restore — tested against a real X server (Xvfb, in CI). A real desktop session is the next gate |
 | Install | Nothing to install yet: there is no binary, only the library crates, their tests, and the web page |
 
 We published the design first on purpose. The hard part of a desktop agent you can trust is not the voice. It is the semantics of stopping, taking over, and recovering, and those are cheap to fix on paper and expensive to fix in code. Every promise in the design is tagged with the phase from which it holds (Appendix E), so a goal cannot be mistaken for a capability.
@@ -127,7 +127,7 @@ This has been run end to end against a local stand-in, and once against a real e
 | Phase | What lands | Gate: what must be true to leave the phase |
 |---|---|---|
 | **P0 · Virtual core** ✅ | IDs, event envelope, action state machine, scripted model, virtual desktop, SQLite event log, crash recovery, deterministic replay | Eight gate tests pass, among them: Stop before a permit dispatches nothing · a late proposal from an old model epoch is rejected · a crash in dispatch recovers as `Unknown` with no retry · storage failure issues no permit · replay rebuilds the same states. **Met on 2026-12-16; the tests run in CI on every change** |
-| **P1 · Real desktop (Linux X11)** | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and process isolation |
+| **P1 · Real desktop (Linux X11)** 🔧 | **Started 2026-12-17**: the X11 backend (capture, XTEST input, hold-and-restore) passes on Xvfb. Next: a real session (WSLg), the overlay, the semantic probe | Screen capture, real mouse/keyboard backend, overlay, metadata recorder | Probes pass for input-source detection, input-state recovery after a crash, overlay exclusion from capture, and process isolation |
 | **P2 · Continuous media + cloud model** 🔧 | **Started 2026-12-16**: audio ring buffer, bounded frame mailbox with keyframe scheduling and a frame-age limit, model gateway with a scripted adapter and one for an OpenAI-compatible chat API, one socket per role for peers in other processes. Next: a run against a real endpoint, local adapters, epoch recovery | Media keeps flowing during actions · slow media never blocks Stop · every queue bounded, frame age observable |
 | **P3 · Local model** | Python model server, optional background GUI planner | Same test set comparable with the cloud route |
 | **P4+** | Incremental actions and safe preparation · performance and soak testing · macOS and Windows | |
@@ -149,7 +149,7 @@ Facts about OpenAI Skydive below are taken from OpenAI's public material as of 2
 
 ## Design document
 
-- **[Architecture, data model and detailed design, v0.2.4 (English)](docs/architecture/design.md)**, the current source of truth
+- **[Architecture, data model and detailed design, v0.2.5 (English)](docs/architecture/design.md)**, the current source of truth
 - [Original design, v0.1.0 (Chinese)](docs/architecture/design.zh-CN.md), archived exactly as reviewed and superseded by the English edition
 - [What changed and why](docs/architecture/design.md#appendix-d-changelog), appendix D of the design
 

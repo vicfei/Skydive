@@ -1,8 +1,8 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.4
-> Date: 2026-12-16
+> Version: 0.2.5
+> Date: 2026-12-17
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
 > First platform: Linux X11. macOS, Windows and Wayland follow.
@@ -3363,6 +3363,16 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.5 (2026-12-17)
+
+The first real backend (§12.6): `skydive-desktop-x11`, pure Rust over XCB (`x11rb`), one `DesktopBackend` for Linux X11.
+
+- **Capture** is GETIMAGE on the root window, whole screen, converted to RGBA8 in either byte order, with the content digest, the EWMH active window in the snapshot, and the shared keyframe rule now exported from `desktop-api` so every backend marks the same causes.
+- **Input** is XTEST for buttons and keys and XWarpPointer for absolute motion. Keys are read from the server's own keyboard mapping: a code the layout cannot type, or one that needs a shift the plan did not press, is refused, not guessed (§17.2). Text is typed as keystrokes, ASCII only; characters outside the layout still wait for paste or a remap, which the X11 Desktop Probe owns (§21.2).
+- **What an action holds is put back**: the backend tracks buttons, keys and the pointer's home, and restore releases exactly what the ledger says (§9.12).
+- Tested against Xvfb, a real X server with a virtual framebuffer, in three tests: a capture shows a mapped window in its colour at its coordinates; injected input lands where it was sent, in window and root coordinates; a held button is released and the pointer goes home. Xvfb is installed in CI, so the suite runs on every change.
+- Deliberately not here yet: SHM capture, per-window capture and the overlay, the X11 semantic probe, clipboard paste, key remapping, and XI2 raw-event identity. Each is a case of the X11 Desktop Probe, and each enters only when the probe has confirmed it.
 
 ### v0.2.4 (2026-12-16)
 

@@ -28,7 +28,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends protobuf-compiler libsqlite3-dev libx11-dev libxtst-dev libxi-dev libxcb1-dev pkg-config
+          sudo apt-get install -y --no-install-recommends protobuf-compiler libsqlite3-dev libx11-dev libxtst-dev libxi-dev libxcb1-dev pkg-config xvfb
 
       - name: Formatting
         run: cargo fmt --all --check
