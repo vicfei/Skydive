@@ -1599,8 +1599,13 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "skydive-action",
+ "skydive-core",
  "skydive-desktop",
+ "skydive-gateway",
+ "skydive-model-http",
  "skydive-protocol",
+ "tempfile",
  "tokio",
  "x11rb",
 ]

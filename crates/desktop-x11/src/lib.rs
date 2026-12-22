@@ -389,6 +389,10 @@ impl Inner {
         };
         let mut snapshot = snapshot;
         snapshot.window_id = Some(u64::from(window));
+        // The X identity of what has focus: the active window's resource id. A
+        // semantic probe keys on this string, and a `FocusChanged` expectation
+        // names the window the same way.
+        snapshot.focus_id = Some(format!("{window:#x}"));
         if let Some(text) = self.property_text(
             window,
             u32::from(xproto::AtomEnum::WM_CLASS),

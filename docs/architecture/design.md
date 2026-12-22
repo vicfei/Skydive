@@ -1,8 +1,8 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.5
-> Date: 2026-12-17
+> Version: 0.2.6
+> Date: 2026-12-23
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
 > First platform: Linux X11. macOS, Windows and Wayland follow.
@@ -3363,6 +3363,17 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.6 (2026-12-23)
+
+The whole loop on a real desktop session (P1's next gate after v0.2.5): the core, the gateway and a model, driving a real xterm through XTEST on a real X session with a real window manager, recorded in `crates/desktop-x11/examples/`.
+
+- **The end-to-end run** (`examples/loop.rs`): a click on the terminal's block cursor is `MachineChecked` against the frames around it, the typed command is `Observed` — seen, not read — and the end is `UserConfirmed` once a file the terminal wrote proves the keystrokes arrived. The event log replays in order, nothing is rejected, no ledger entry stays open. The target xterm carries the run's process id in its title, so windows left behind by a failed run can never be mistaken for this one's.
+- **The crash drill** (`examples/crash.rs`): the executor ends between the press and the release of a click (§11.6). The button is really down on the server when the process dies, two ledger entries — the button and the pointer position — are open in the log, and the next core on the same log puts both back before any gate opens. The P1 gate "device-state recovery is verified by a crash between press and release" now holds on a real X server, not only in the virtual suite.
+- **`focus_id`**: the X11 backend now reports the EWMH active window's resource id as the focus identity, so a semantic probe can resolve what typing would hit (§7.5), and a `FocusChanged` expectation can name its window.
+- **Two lessons from the real desktop, kept as design facts.** A window manager both reparents clients into frames and takes its time to agree to a focus request: finding a window means walking the whole tree, and moving focus means waiting until it has really moved. And after an action with a visible effect, a scripted advance must look again before proposing (§4.3): the script waits for the action's observation frame, the way a real model asks with the newest screenshot.
+- **The real-model path is wired**: the same example talks to a chat API instead of the script when `SKYDIVE_MODEL_URL` and `SKYDIVE_MODEL_KEY` are set (§18), with `SKYDIVE_MODEL_NAME` choosing the model. No run against a paid endpoint happens by accident.
+- **The dev desktop is scripted**: `scripts/desktop-session.sh start|stop|status` brings the TigerVNC session on `:1` up and down in two separate commands, localhost-only, with the access rules in its header.
 
 ### v0.2.5 (2026-12-17)
 
