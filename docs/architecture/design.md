@@ -1,8 +1,8 @@
 # Skydive: Real-Time Desktop Agent — Architecture, Data Model and Detailed Design
 
 > Document status: Proposed
-> Version: 0.2.6
-> Date: 2026-12-23
+> Version: 0.2.7
+> Date: 2026-12-25
 > Supersedes: v0.1.0 (Chinese, archived unchanged as [`design.zh-CN.md`](design.zh-CN.md); Appendix D lists what changed and why)
 > Audience: desktop, real-time systems, model inference, security and test engineers
 > First platform: Linux X11. macOS, Windows and Wayland follow.
@@ -3363,6 +3363,14 @@ sequenceDiagram
 | Gate (Pn) | A requirement that must be verified before phase *n* may be left |
 
 ## Appendix D: Changelog
+
+### v0.2.7 (2026-12-25)
+
+A real model carried a task on the real desktop, end to end — and the first attempt found a real bug.
+
+- **The wire prompt taught names the core refuses.** The chat adapter's prompt offered `Return`, `BackSpace`, `Page_Up` and `Page_Down`; the key allow-list (§7.10, ADR-018) permits `Enter`, `Backspace`, `PageUp`, `PageDown`. A real model obeying the prompt was refused three times before the task stopped. The prompt now names exactly what the allow-list permits, and says so: "exactly as written". The allow-list itself did not move.
+- **The run**: `qwen3-vl-plus` behind DashScope, pictures downscaled to 896 px and 300 answer tokens, on the v0.2.6 loop. Three requests — type the command, press Enter, say it is done — 10.9–12.1 s wall clock, the end `UserConfirmed` after the receipt file showed the keystrokes had reached the terminal, and the model's summary read the command's output off the screen. The same task with the scripted model, no network, runs in 2.3 s: the mechanism costs well under half a second an action, and the rest of the eleven seconds is the model's round trip. That pair is the first measured argument for the two-speed loop.
+- **What the first, failed attempt showed**: the core refused a first proposal on the inferred-basis age (401 ms against the 400 ms limit, §5.6) and the retry landed on a fresh frame; a model with no semantic answer for its action was refused and the task stopped fail-closed. Both refusals were the design working; the only defect was the prompt's vocabulary.
 
 ### v0.2.6 (2026-12-23)
 

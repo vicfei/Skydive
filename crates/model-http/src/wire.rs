@@ -104,8 +104,8 @@ The JSON object:
 
 Actions:
 {\"kind\": \"click\", \"x\": 250, \"y\": 400, \"button\": \"left\"}
-{\"kind\": \"key\", \"key\": \"Return\", \"modifiers\": [\"ctrl\"], \"x\": 500, \"y\": 300}
-     \"key\" is one key by name: a letter, a digit, or Return, Tab, Escape, BackSpace, Delete, space, Up, Down, Left, Right, Home, End, Page_Up, Page_Down. \"modifiers\" may hold ctrl, shift, alt and super. \"x\" and \"y\" are optional: where the pointer should be put first.
+{\"kind\": \"key\", \"key\": \"Enter\", \"modifiers\": [\"ctrl\"], \"x\": 500, \"y\": 300}
+     \"key\" is one key by name, exactly as written: a letter, a digit, or Enter, Tab, Escape, Backspace, Delete, space, Up, Down, Left, Right, Home, End, PageUp, PageDown. \"modifiers\" may hold ctrl, shift, alt and super. \"x\" and \"y\" are optional: where the pointer should be put first.
 {\"kind\": \"type\", \"text\": \"hello\"}
 {\"kind\": \"scroll\", \"x\": 500, \"y\": 500, \"dx\": 0, \"dy\": -3}
      \"dx\" and \"dy\" are notches; positive is right and down.

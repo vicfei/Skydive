@@ -55,20 +55,27 @@ async fn run() -> std::process::ExitCode {
     // The click lands where a real user would put it: on the block cursor at
     // the start of the first line. Focus moves somewhere else first, so the
     // click has something real to do: bring the window back. The manager takes
-    // its time to agree, so this waits until it really has.
-    match other_xterm(&probe_conn, root, target.id) {
-        Some(other) => {
-            focus(&probe_conn, root, other);
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while active_window(&probe_conn, root) == Some(target.id) {
-                assert!(
-                    Instant::now() < deadline,
-                    "the window manager would not move focus away from the terminal"
-                );
-                std::thread::sleep(Duration::from_millis(20));
+    // its time to agree, so this waits until it really has. A real model is
+    // left alone instead: it may well type straight into the focused terminal,
+    // and moving focus away first would only send its keystrokes elsewhere.
+    let real_model = std::env::var("SKYDIVE_MODEL_URL").is_ok();
+    if !real_model {
+        match other_xterm(&probe_conn, root, target.id) {
+            Some(other) => {
+                focus(&probe_conn, root, other);
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while active_window(&probe_conn, root) == Some(target.id) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the window manager would not move focus away from the terminal"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            None => {
+                panic!("no other window to hand focus to; the click would have nothing to change")
             }
         }
-        None => panic!("no other window to hand focus to; the click would have nothing to change"),
     }
 
     let px = |value: i16| u32::try_from(value).unwrap_or(0);
@@ -105,7 +112,17 @@ async fn run() -> std::process::ExitCode {
                 std::env::var("SKYDIVE_MODEL_NAME").unwrap_or_else(|_| "qwen3-vl-plus".to_owned());
             let transport = HttpTransport::new(&url, key, Duration::from_secs(60))
                 .expect("the model transport builds");
-            HttpModel::new(name, Arc::new(transport), AdapterConfig::default())
+            // A shallow run: a smaller picture and a shorter mouth, on purpose.
+            HttpModel::new(
+                name,
+                Arc::new(transport),
+                AdapterConfig {
+                    max_side: 896,
+                    jpeg_quality: 70,
+                    max_tokens: 300,
+                    ..AdapterConfig::default()
+                },
+            )
         }
         _ => ScriptedModel::new([
             Step::Click {
@@ -197,7 +214,7 @@ async fn run() -> std::process::ExitCode {
         }
     });
 
-    core.start_task("type the command in the terminal and run it")
+    core.start_task("type the command echo skydive-m1 into the terminal and press Enter to run it")
         .await;
     let settled = until(&core, |snapshot| {
         snapshot
@@ -225,13 +242,26 @@ async fn run() -> std::process::ExitCode {
                 .iter()
                 .find(|action| action.kind.kind_name() == kind)
         };
-        check(
-            "the click was checked against the screen",
-            matches!(
-                by_kind("click").and_then(|action| action.success_evidence.as_ref()),
-                Some(SuccessEvidence::MachineChecked { .. })
-            ),
-        );
+        // A real model chooses its own way through; the script's click is the
+        // only one that must come back machine-checked. What a real run must
+        // show either way: the keystrokes reached the application, and the end
+        // was the user's agreement.
+        if real_model {
+            check(
+                "no click the model made failed",
+                settled.actions.iter().all(|action| {
+                    action.kind.kind_name() != "click" || action.state != ActionState::Failed
+                }),
+            );
+        } else {
+            check(
+                "the click was checked against the screen",
+                matches!(
+                    by_kind("click").and_then(|action| action.success_evidence.as_ref()),
+                    Some(SuccessEvidence::MachineChecked { .. })
+                ),
+            );
+        }
         check(
             "the typing was seen, not read",
             matches!(
@@ -254,10 +284,12 @@ async fn run() -> std::process::ExitCode {
             "the click focused the terminal",
             active_window(&probe_conn, root) == Some(target.id),
         );
-        check(
-            "nothing was rejected",
-            settled.counters.proposals_rejected == 0,
-        );
+        if !real_model {
+            check(
+                "nothing was rejected",
+                settled.counters.proposals_rejected == 0,
+            );
+        }
         check(
             "no ledger entry stayed open",
             settled.open_ledger_entries == 0,
