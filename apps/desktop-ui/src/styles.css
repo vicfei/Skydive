@@ -9,7 +9,7 @@
   --line-soft: #141c31;
   --text: #e8edf8;
   --muted: #93a0bf;
-  --dim: #5a6685;
+  --dim: #7d89a8;
   --cyan: #38e1ff; /* the agent */
   --amber: #ffb020; /* the permit, and caution */
   --green: #3df0a0; /* checked success */
@@ -184,7 +184,7 @@ button.chip:hover:not(:disabled),
 .col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -210,11 +210,17 @@ button.chip:hover:not(:disabled),
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
+}
+
+.panel-head .dim {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: none;
 }
 
 .pill {
@@ -532,7 +538,8 @@ button.chip:hover:not(:disabled),
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  min-height: 44px;
+  padding: 10px 12px;
   text-align: left;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -545,10 +552,13 @@ button.chip:hover:not(:disabled),
 }
 
 .scenario span {
+  max-width: 45%;
+  overflow: hidden;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--dim);
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .scenario:hover {
@@ -826,8 +836,8 @@ button.chip:hover:not(:disabled),
 
 .playback {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
+  right: 12px;
+  bottom: 12px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -843,9 +853,17 @@ button.chip:hover:not(:disabled),
 }
 
 .playback .chip {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 11px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+/* The chosen speed is a filled pill: unambiguous at a glance, and a thumb-sized target. */
+.playback .chip.on {
+  color: #05202b;
+  border-color: var(--cyan);
+  background: var(--cyan);
+  font-weight: 700;
 }
 
 /* ---------- the loop ---------- */
@@ -877,9 +895,9 @@ button.chip:hover:not(:disabled),
 }
 
 .link-label {
-  fill: var(--dim);
+  fill: var(--muted);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 9.5px;
 }
 
 .link.hot .link-label {
@@ -900,9 +918,9 @@ button.chip:hover:not(:disabled),
 }
 
 .marks text {
-  fill: var(--dim);
+  fill: var(--muted);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 9.5px;
   font-weight: 600;
 }
 
@@ -924,9 +942,9 @@ button.chip:hover:not(:disabled),
 }
 
 .node-sub {
-  fill: var(--dim);
+  fill: var(--muted);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 9.5px;
   transition: fill 0.2s;
 }
 
@@ -1111,10 +1129,12 @@ button.chip:hover:not(:disabled),
 .kpi-hint {
   grid-area: hint;
   margin-top: 6px;
+  overflow: hidden;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--dim);
+  font-size: 11px;
+  color: var(--muted);
+  text-overflow: ellipsis;
 }
 
 .bars {
@@ -1146,10 +1166,10 @@ button.chip:hover:not(:disabled),
   flex: 1;
   min-height: 0;
   margin: 0;
-  padding: 0 4px 0 0;
+  padding: 0 4px 8px 0;
   overflow: auto;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   list-style: none;
   scrollbar-width: thin;
   scrollbar-color: #273252 transparent;
@@ -1188,8 +1208,8 @@ button.chip:hover:not(:disabled),
 .ev-detail {
   grid-column: 3;
   overflow: hidden;
-  font-size: 11px;
-  color: var(--dim);
+  font-size: 11.5px;
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1318,10 +1338,10 @@ button.chip:hover:not(:disabled),
 .footer {
   max-width: 1600px;
   margin: 0 auto;
-  padding: 16px 24px 32px;
+  padding: 20px 24px 32px;
   border-top: 1px solid var(--line-soft);
   font-size: 12px;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .footer b {
@@ -1497,6 +1517,17 @@ button.chip:hover:not(:disabled),
 
   .capture {
     white-space: nowrap;
+  }
+
+  /* the pipeline is a wide diagram; on a phone it scrolls sideways rather
+     than shrinking its labels into noise */
+  .pipeline {
+    overflow-x: auto;
+    padding: 10px 8px 12px;
+  }
+
+  .pipeline-svg {
+    min-width: 620px;
   }
 
   .status-label {

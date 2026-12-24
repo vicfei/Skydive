@@ -196,9 +196,13 @@ export function Kpis({ latencies }: { latencies: Record<Metric, number[]> }) {
               )}
             </span>
             <span className="kpi-hint">{metric.hint}</span>
-            <div className="bars" aria-hidden="true">
+            <div
+              className="bars"
+              aria-hidden="true"
+              title="recent samples, each bar against the tallest so far"
+            >
               {samples.map((value, index) => (
-                <i key={index} style={{ height: `${(value / peak) * 100}%` }} />
+                <i key={index} style={{ height: `${(value / peak) * 100}%` }} title={`${value} ms`} />
               ))}
             </div>
           </div>

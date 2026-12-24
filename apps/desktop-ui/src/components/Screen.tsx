@@ -169,7 +169,12 @@ export function Screen({
         <div className="playback" role="group" aria-label="Playback speed">
           <span>playback</span>
           {SPEEDS.map((option) => (
-            <button key={option.value} className={speed === option.value ? 'chip on' : 'chip'} onClick={() => onSpeed(option.value)}>
+            <button
+              key={option.value}
+              className={speed === option.value ? 'chip on' : 'chip'}
+              aria-pressed={speed === option.value}
+              onClick={() => onSpeed(option.value)}
+            >
               {option.label}
             </button>
           ))}
